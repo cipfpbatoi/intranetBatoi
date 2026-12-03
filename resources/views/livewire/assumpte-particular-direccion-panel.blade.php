@@ -169,6 +169,17 @@
                                     >
                                         Autoritzar
                                     </button>
+                                    @if ($potAutoritzar && !$peticio['autoritzable'])
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-outline-warning"
+                                            wire:click="seleccionarAutoritzacioExtraordinaria({{ $peticio['id'] }})"
+                                            wire:loading.attr="disabled"
+                                            @disabled(!$teRubricaDirectora)
+                                        >
+                                            {{ __('assumptes_particulars.autoritzacio_extraordinaria.accio') }}
+                                        </button>
+                                    @endif
                                     <button
                                         type="button"
                                         class="btn btn-sm btn-outline-danger"
@@ -178,6 +189,23 @@
                                     </button>
                                 </td>
                             </tr>
+                            @if ($peticioExtraordinaria === $peticio['id'])
+                                <tr wire:key="extraordinaria-assumpte-{{ $peticio['id'] }}">
+                                    <td colspan="9">
+                                        <div class="alert alert-warning mb-0" role="alert">
+                                            <h4 class="h6">{{ __('assumptes_particulars.autoritzacio_extraordinaria.titol') }}</h4>
+                                            <p>{{ __('assumptes_particulars.autoritzacio_extraordinaria.advertencia') }}</p>
+                                            <p>{{ __('assumptes_particulars.autoritzacio_extraordinaria.pregunta') }}</p>
+                                            <button type="button" class="btn btn-outline-secondary" wire:click="cancelLarAutoritzacioExtraordinaria" wire:loading.attr="disabled">
+                                                {{ __('assumptes_particulars.autoritzacio_extraordinaria.cancelar') }}
+                                            </button>
+                                            <button type="button" class="btn btn-warning" wire:click="confirmarAutoritzacioExtraordinaria" wire:loading.attr="disabled">
+                                                {{ __('assumptes_particulars.autoritzacio_extraordinaria.confirmar') }}
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endif
                             @if ($peticioADenegar === $peticio['id'])
                                 <tr wire:key="denegacio-assumpte-{{ $peticio['id'] }}">
                                     <td colspan="9">

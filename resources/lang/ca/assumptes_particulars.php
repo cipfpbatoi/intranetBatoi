@@ -3,6 +3,14 @@
 return [
     'creada' => 'La sol·licitud s’ha registrat i queda pendent de resolució.',
     'cancel_lada' => 'La sol·licitud s’ha cancel·lat correctament.',
+    'autoritzacio_extraordinaria' => [
+        'accio' => 'Autorització extraordinària',
+        'titol' => 'Autorització fora del termini ordinari',
+        'advertencia' => 'Estàs a punt d’autoritzar esta petició abans del termini ordinari de set dies. Si confirmes, es generarà la falta, s’arxivarà la resolució firmada i es notificarà el professor.',
+        'pregunta' => 'Vols continuar?',
+        'confirmar' => 'Confirmar autorització extraordinària',
+        'cancelar' => 'Cancel·lar',
+    ],
     'anulacio' => [
         'accio' => 'Anul·lar concessió',
         'titol' => 'Confirmar l’anul·lació de la concessió',

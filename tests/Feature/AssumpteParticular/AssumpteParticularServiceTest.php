@@ -30,10 +30,11 @@ use Intranet\Jobs\SendAssumpteParticularMail;
 use Intranet\Mail\AssumpteParticularAvis;
 use Intranet\Http\Middleware\RoleMiddleware;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Proves d'integració del servei d'assumptes particulars.
+ * Proves d'integració de peticions i autoritzacions ordinàries i extraordinàries.
  */
 class AssumpteParticularServiceTest extends TestCase
 {
@@ -174,6 +175,69 @@ class AssumpteParticularServiceTest extends TestCase
         $this->assertSame(AssumpteParticular::ESTAT_AUTORITZADA, $resolta->estat);
         $this->assertDatabaseCount('faltas', 1);
         Storage::disk('local')->assertExists($document);
+    }
+
+    /** L'excepció temporal no permet saltar la resta de restriccions del servei. */
+    #[DataProvider('restriccionsExtraordinaries')]
+    public function test_extraordinaria_conserva_les_validacions(string $restriccio, string $missatge): void
+    {
+        $this->crearProfesor('PROF001');
+        $this->crearProfesor('DIRE001');
+        DB::table('profesores')->where('dni', 'DIRE001')->update([
+            'rol' => $restriccio === 'rol' ? config('roles.rol.administrador') : config('roles.rol.direccion'),
+        ]);
+        $peticio = $this->crearPeticio('PROF001', '2026-10-20');
+        $document = 'extraordinaria-invalida.pdf';
+        if ($restriccio !== 'document') {
+            Storage::disk('local')->put($document, 'PDF firmat');
+        }
+        if ($restriccio === 'festiu') {
+            $this->crearDiaCalendari('2026-10-20', 'festiu');
+        }
+        if ($restriccio === 'saldo') {
+            foreach (['2026-09-21', '2026-09-23', '2026-09-25'] as $data) {
+                $this->crearPeticioAutoritzada('PROF001', $data);
+            }
+        }
+        if ($restriccio === 'contingent') {
+            for ($i = 1; $i <= 8; $i++) {
+                $this->crearPeticioAutoritzada('AUT' . $i, '2026-10-20');
+            }
+        }
+        if ($restriccio === 'consecutivitat') {
+            $this->crearPeticioAutoritzada('PROF001', '2026-10-19');
+        }
+
+        try {
+            $this->service->autoritzar($peticio->id, 'DIRE001', $document, true);
+            $this->fail('S’esperava conservar la restricció: ' . $restriccio);
+        } catch (AssumpteParticularException $exception) {
+            $this->assertStringContainsString($missatge, $exception->getMessage());
+        }
+
+        $this->assertSame(AssumpteParticular::ESTAT_PENDENT, $peticio->fresh()->estat);
+        $this->assertDatabaseCount('faltas', 0);
+        $this->assertDatabaseCount('documentos', 0);
+        $this->assertDatabaseCount('assumpte_particular_mail_deliveries', 0);
+        Storage::disk('local')->assertMissing($document);
+        Queue::assertNothingPushed();
+    }
+
+    /**
+     * Restriccions independents del termini ordinari.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function restriccionsExtraordinaries(): array
+    {
+        return [
+            'calendari' => ['festiu', 'dia festiu'],
+            'saldo' => ['saldo', 'No queda cap dia complet'],
+            'contingent' => ['contingent', 'màxim de huit'],
+            'consecutivitat' => ['consecutivitat', 'consecutius'],
+            'document firmat' => ['document', 'resolució oficial firmada'],
+            'rol' => ['rol', 'rol de Direcció'],
+        ];
     }
 
     /** Un dia no lectiu no activa l'excepció reservada als festius. */

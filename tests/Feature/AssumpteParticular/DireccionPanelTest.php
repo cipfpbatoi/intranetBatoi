@@ -24,7 +24,7 @@ use Mockery;
 use Tests\TestCase;
 
 /**
- * Proves dels panells de pendents i de l'històric amb anul·lació de concessions.
+ * Proves de resolució ordinària i extraordinària, i de l'històric de concessions.
  */
 class DireccionPanelTest extends TestCase
 {
@@ -357,7 +357,7 @@ class DireccionPanelTest extends TestCase
                 && $grups[0]['peticions'][0]['dni'] === 'PROF02');
     }
 
-    /** El huité dia es pot consultar però no autoritzar des de la pantalla. */
+    /** El huité dia manté el botó ordinari desactivat i oferix l'acció extraordinària. */
     public function test_el_boto_d_autoritzar_es_desactiva_mes_enlla_del_sete_dia(): void
     {
         $peticio = $this->crearPeticio('PROF01', '2026-10-16', AssumpteParticular::ESTAT_PENDENT);
@@ -367,7 +367,155 @@ class DireccionPanelTest extends TestCase
             ->set('filtreData', '2026-10-16')
             ->assertSee('Professor 01')
             ->assertDontSeeHtml('wire:click="autoritzar(' . $peticio->id . ')"')
+            ->assertSeeHtml('wire:click="seleccionarAutoritzacioExtraordinaria(' . $peticio->id . ')"')
             ->assertSee('Encara no ha començat el termini d’autorització');
+    }
+
+    /** Obrir i cancel·lar l'advertència no genera documents, faltes ni notificacions. */
+    public function test_advertencia_extraordinaria_es_pot_cancel_lar_sense_efectes(): void
+    {
+        $peticio = $this->crearPeticio('PROF01', '2026-10-20', AssumpteParticular::ESTAT_PENDENT);
+        $documents = Mockery::mock(AssumpteParticularDocumentService::class);
+        $documents->shouldNotReceive('generarAutoritzada');
+        app()->instance(AssumpteParticularDocumentService::class, $documents);
+
+        Livewire::actingAs($this->professor('DIR001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->set('filtreData', '2026-10-20')
+            ->assertDontSee('Autorització fora del termini ordinari')
+            ->call('seleccionarAutoritzacioExtraordinaria', $peticio->id)
+            ->assertSet('peticioExtraordinaria', $peticio->id)
+            ->assertSee('Autorització fora del termini ordinari')
+            ->assertSee('s’arxivarà la resolució firmada i es notificarà el professor')
+            ->assertSee('Confirmar autorització extraordinària')
+            ->assertSee('Cancel·lar')
+            ->call('cancelLarAutoritzacioExtraordinaria')
+            ->assertSet('peticioExtraordinaria', null)
+            ->assertDontSee('Autorització fora del termini ordinari');
+
+        $this->assertSame(AssumpteParticular::ESTAT_PENDENT, $peticio->fresh()->estat);
+        $this->assertDatabaseCount('faltas', 0);
+        $this->assertDatabaseCount('documentos', 0);
+        Queue::assertNothingPushed();
+    }
+
+    /** Només la confirmació genera la resolució anticipada amb els efectes ordinaris. */
+    public function test_confirma_l_autoritzacio_extraordinaria_abans_d_un_pont(): void
+    {
+        DB::table('profesores')->where('dni', 'PROF01')->update(['email' => 'prof01@example.org']);
+        $peticio = $this->crearPeticio('PROF01', '2026-10-20', AssumpteParticular::ESTAT_PENDENT);
+        $document = 'assumptes-particulars/resolucions/extraordinaria.pdf';
+        $documents = Mockery::mock(AssumpteParticularDocumentService::class);
+        $documents->shouldReceive('generarAutoritzada')->once()
+            ->withArgs(fn ($actual, $directora): bool => $actual->id === $peticio->id
+                && $directora->dni === 'DIR001')
+            ->andReturnUsing(function () use ($document): string {
+                Storage::disk('local')->put($document, 'PDF amb dues rúbriques');
+                return $document;
+            });
+        app()->instance(AssumpteParticularDocumentService::class, $documents);
+
+        $panel = Livewire::actingAs($this->professor('DIR001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->set('filtreData', '2026-10-20')
+            ->call('seleccionarAutoritzacioExtraordinaria', $peticio->id);
+
+        $this->assertDatabaseCount('faltas', 0);
+        Storage::disk('local')->assertMissing($document);
+
+        $panel->call('confirmarAutoritzacioExtraordinaria')
+            ->assertSet('error', '')
+            ->assertSet('peticioExtraordinaria', null)
+            ->assertSet('missatge', 'La petició s’ha autoritzat i arxivat correctament.')
+            ->assertSet('grups', []);
+
+        $this->assertDatabaseHas('assumptes_particulars', [
+            'id' => $peticio->id,
+            'estat' => AssumpteParticular::ESTAT_AUTORITZADA,
+            'resolta_per' => 'DIR001',
+            'resolucio_document' => $document,
+        ]);
+        $this->assertDatabaseCount('faltas', 1);
+        $this->assertDatabaseCount('documentos', 1);
+        $this->assertDatabaseCount('assumpte_particular_mail_deliveries', 1);
+        Storage::disk('local')->assertExists($document);
+        Queue::assertPushed(\Intranet\Jobs\SendAssumpteParticularMail::class, 1);
+    }
+
+    /** No es pot confirmar sense haver seleccionat una petició en servidor. */
+    public function test_no_confirma_extraordinaria_sense_seleccio(): void
+    {
+        Livewire::actingAs($this->professor('DIR001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->call('confirmarAutoritzacioExtraordinaria')
+            ->assertForbidden();
+        $this->assertDatabaseCount('faltas', 0);
+    }
+
+    /** Administració no obté l'acció ni pot invocar-la directament. */
+    public function test_administracio_no_pot_obrir_autoritzacio_extraordinaria(): void
+    {
+        $peticio = $this->crearPeticio('PROF01', '2026-10-20', AssumpteParticular::ESTAT_PENDENT);
+        Livewire::actingAs($this->professor('ADM001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->set('filtreData', '2026-10-20')
+            ->assertDontSee('Autorització extraordinària')
+            ->call('seleccionarAutoritzacioExtraordinaria', $peticio->id)
+            ->assertForbidden();
+        $this->assertSame(AssumpteParticular::ESTAT_PENDENT, $peticio->fresh()->estat);
+    }
+
+    /** Una petició resolta després d'obrir l'advertència no es torna a autoritzar. */
+    public function test_confirmacio_extraordinaria_revalida_estat_pendent(): void
+    {
+        $peticio = $this->crearPeticio('PROF01', '2026-10-20', AssumpteParticular::ESTAT_PENDENT);
+        $documents = Mockery::mock(AssumpteParticularDocumentService::class);
+        $documents->shouldNotReceive('generarAutoritzada');
+        app()->instance(AssumpteParticularDocumentService::class, $documents);
+        $panel = Livewire::actingAs($this->professor('DIR001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->call('seleccionarAutoritzacioExtraordinaria', $peticio->id);
+        $peticio->forceFill(['estat' => AssumpteParticular::ESTAT_DENEGADA])->save();
+
+        $panel->call('confirmarAutoritzacioExtraordinaria')->assertForbidden();
+        $this->assertDatabaseCount('faltas', 0);
+    }
+
+    /** La confirmació comprova el rol actual encara que l'advertència ja estiga oberta. */
+    public function test_confirmacio_extraordinaria_revalida_rol_de_direccio(): void
+    {
+        $peticio = $this->crearPeticio('PROF01', '2026-10-20', AssumpteParticular::ESTAT_PENDENT);
+        $documents = Mockery::mock(AssumpteParticularDocumentService::class);
+        $documents->shouldNotReceive('generarAutoritzada');
+        app()->instance(AssumpteParticularDocumentService::class, $documents);
+        $panel = Livewire::actingAs($this->professor('DIR001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->call('seleccionarAutoritzacioExtraordinaria', $peticio->id);
+        Livewire::actingAs($this->professor('ADM001'), 'profesor');
+
+        $panel->call('confirmarAutoritzacioExtraordinaria')->assertForbidden();
+        $this->assertSame(AssumpteParticular::ESTAT_PENDENT, $peticio->fresh()->estat);
+        $this->assertDatabaseCount('faltas', 0);
+    }
+
+    /** El circuit extraordinari també exigix les rúbriques abans de crear el document. */
+    public function test_extraordinaria_sense_rubrica_no_crea_cap_artefacte(): void
+    {
+        $peticio = $this->crearPeticio('PROF01', '2026-10-20', AssumpteParticular::ESTAT_PENDENT);
+        Storage::disk('public')->delete('signatures/PROF01.png');
+
+        Livewire::actingAs($this->professor('DIR001'), 'profesor')
+            ->test(AssumpteParticularDireccionPanel::class)
+            ->set('filtreData', '2026-10-20')
+            ->call('seleccionarAutoritzacioExtraordinaria', $peticio->id)
+            ->call('confirmarAutoritzacioExtraordinaria')
+            ->assertSet('error', fn (string $error): bool => $error !== '');
+
+        $this->assertSame(AssumpteParticular::ESTAT_PENDENT, $peticio->fresh()->estat);
+        $this->assertDatabaseCount('faltas', 0);
+        $this->assertDatabaseCount('documentos', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+        Queue::assertNothingPushed();
     }
 
     /** El botó s'habilita el laborable anterior quan el dia inicial és festiu. */
@@ -668,6 +816,7 @@ class DireccionPanelTest extends TestCase
     {
         Schema::create('profesores', function (Blueprint $table): void {
             $table->string('dni')->primary();
+            $table->string('email')->nullable();
             $table->string('nombre')->nullable();
             $table->string('apellido1')->nullable();
             $table->string('apellido2')->nullable();

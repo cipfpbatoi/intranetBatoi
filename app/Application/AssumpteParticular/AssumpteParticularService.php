@@ -220,9 +220,14 @@ class AssumpteParticularService
 
     /**
      * Autoritza una petició amb la falta i el document firmat dins d'una transacció.
+     * L'opció extraordinària només permet a Direcció ometre el termini ordinari.
      */
-    public function autoritzar(int $id, string $resoltaPer, string $documentFirmat): AssumpteParticular
-    {
+    public function autoritzar(
+        int $id,
+        string $resoltaPer,
+        string $documentFirmat,
+        bool $extraordinaria = false
+    ): AssumpteParticular {
         if (blank($documentFirmat) || !Storage::disk('local')->exists($documentFirmat)) {
             throw new AssumpteParticularException(
                 'No es pot autoritzar la petició sense la resolució oficial firmada.'
@@ -236,7 +241,8 @@ class AssumpteParticularService
                 $id,
                 $resoltaPer,
                 $referencia,
-                $documentFirmat
+                $documentFirmat,
+                $extraordinaria
             ): AssumpteParticular {
                 $peticionsDia = AssumpteParticular::query()
                     ->whereDate('data_gaudi', $referencia->data_gaudi->toDateString())
@@ -248,7 +254,15 @@ class AssumpteParticularService
                 if ($peticio === null || !$peticio->estaPendent()) {
                     throw new AssumpteParticularException('Només es pot autoritzar una petició pendent.');
                 }
-                if (!$this->calendariService->esAutoritzable($peticio->data_gaudi)) {
+                if ($extraordinaria) {
+                    $resolutor = Profesor::query()->findOrFail($resoltaPer);
+                    if (!esRol($resolutor->rol, config('roles.rol.direccion'))) {
+                        throw new AssumpteParticularException(
+                            'Cal el rol de Direcció per a una autorització extraordinària.'
+                        );
+                    }
+                }
+                if (!$extraordinaria && !$this->calendariService->esAutoritzable($peticio->data_gaudi)) {
                     throw new AssumpteParticularException(
                         'Només es poden autoritzar durant la setmana anterior al gaudi '
                         . 'o des del laborable anterior si el dia inicial és festiu.'

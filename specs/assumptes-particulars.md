@@ -24,6 +24,8 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 - Els canvis sobrevinguts de calendari, torn, saldo o contingent es mostren com a avisos abans de resoldre.
 - La denegació requerix una motivació i no genera ni document de resolució ni `Falta`.
 - L'autorització la pot efectuar qualsevol persona amb rol de Direcció des del seté dia natural anterior al gaudi, inclòs; si eixe dia és festiu, el termini comença el laborable anterior. Els dies `no lectiu` no activen esta excepció. L'autorització requerix la rúbrica gràfica del professor i de la directora configurada.
+- Direcció disposa d'una acció «Autorització extraordinària» per a peticions pendents abans del termini ordinari, per exemple per a deixar-les resoltes abans d'un pont. Esta acció omet únicament el termini de set dies, conserva totes les altres validacions i genera la mateixa falta, resolució i notificació.
+- L'acció extraordinària mostra una advertència sobre l'anticipació i els seus efectes, amb «Cancel·lar» i «Confirmar autorització extraordinària». Obrir-la o cancel·lar-la no modifica dades ni genera documents; els permisos i l'estat pendent es revaliden en confirmar.
 - El PDF sempre mostra la rúbrica de la directora configurada, mentre que la petició registra en `resolta_per` la persona de Direcció que ha tramitat l'autorització.
 - Una petició autoritzada genera un únic PDF d'una pàgina sobre el model oficial, amb les dues signatures, i una única `Falta` de dia complet.
 - El document autoritzat queda arxivat en emmagatzematge privat i només el poden descarregar el professor titular, Direcció o Administració.
@@ -164,13 +166,13 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 
 **Then** es genera i arxiva un únic PDF d'una pàgina sobre el model oficial amb les dues signatures i es crea una única `Falta` de dia complet.
 
-### ✅ L'autorització es limita als pròxims set dies naturals
+### ✅ L'autorització ordinària es limita als pròxims set dies naturals
 
 **Given** una petició pendent per al seté o el huité dia natural posterior a hui
 
 **When** Direcció la consulta i intenta autoritzar-la
 
-**Then** el seté dia és autoritzable i el huité no ho és ni des del botó ni directament des del servei; no es genera cap falta ni document parcial.
+**Then** el seté dia és autoritzable i el huité no ho és per la via ordinària, ni des del botó ni directament des del servei; no es genera cap falta ni document parcial.
 
 ### ✅ L'autorització avança si el dia inicial és festiu
 
@@ -179,6 +181,42 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 **When** arriba el laborable immediatament anterior, retrocedint caps de setmana o altres festius si cal
 
 **Then** Direcció pot autoritzar-la tant des del botó com directament des del servei; abans d'eixe laborable continua bloquejada i un dia `no lectiu` no avança el termini.
+
+### ✅ Direcció confirma una autorització extraordinària abans d'un pont
+
+**Given** una petició pendent fora del termini ordinari i una persona de Direcció
+
+**When** prem «Autorització extraordinària»
+
+**Then** veu l'advertència «Autorització fora del termini ordinari», els efectes sobre falta, resolució i notificació i les opcions de cancel·lar o confirmar, sense modificar encara la petició.
+
+**When** confirma l'autorització extraordinària
+
+**Then** s'autoritza anticipadament amb una única falta, document arxivat i notificació, i s'identifica la persona que l'ha tramitada.
+
+### ✅ Cancel·lar l'advertència no autoritza la petició
+
+**Given** l'advertència d'autorització extraordinària oberta
+
+**When** Direcció prem «Cancel·lar»
+
+**Then** es tanca, la petició continua pendent i no es genera cap falta, document ni notificació.
+
+### ✅ L'autorització extraordinària conserva les restriccions restants
+
+**Given** una petició anticipada sense saldo, amb contingent esgotat, calendari invàlid o sense signatures
+
+**When** Direcció confirma l'autorització extraordinària
+
+**Then** es rebutja amb la mateixa validació que l'autorització ordinària, sense artefactes parcials.
+
+### ✅ L'autorització extraordinària revalida permisos i estat
+
+**Given** una persona sense rol de Direcció, una confirmació sense selecció prèvia o una petició ja resolta
+
+**When** intenta obrir o confirmar l'autorització extraordinària
+
+**Then** l'operació es rebutja sense modificar la petició ni generar artefactes; l'autorització ordinària continua bloquejada abans del termini.
 
 ### ✅ Una autorització invàlida no deixa artefactes parcials
 

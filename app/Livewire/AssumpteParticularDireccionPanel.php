@@ -15,9 +15,10 @@ use Intranet\Application\AssumpteParticular\RubricaAssumpteParticularService;
 use Intranet\Entities\AssumpteParticular;
 use Intranet\Entities\Profesor;
 use Livewire\Component;
+use Livewire\Attributes\Locked;
 
 /**
- * Panell informatiu de peticions d'assumptes particulars per a Direcció.
+ * Panell de resolució ordinària i extraordinària d'assumptes particulars per a Direcció.
  */
 class AssumpteParticularDireccionPanel extends Component
 {
@@ -32,6 +33,12 @@ class AssumpteParticularDireccionPanel extends Component
     public string $error = '';
     public bool $potAutoritzar = false;
     public bool $teRubricaDirectora = false;
+
+    /**
+     * Petició seleccionada en servidor pendent de confirmació extraordinària.
+     */
+    #[Locked]
+    public ?int $peticioExtraordinaria = null;
 
     /**
      * Comprova l'accés i carrega les peticions pendents.
@@ -153,6 +160,44 @@ class AssumpteParticularDireccionPanel extends Component
      */
     public function autoritzar(int $id): void
     {
+        $this->tramitarAutoritzacio($id);
+    }
+
+    /**
+     * Obri l'advertència sense generar documents ni modificar la petició.
+     */
+    public function seleccionarAutoritzacioExtraordinaria(int $id): void
+    {
+        $peticio = AssumpteParticular::query()->findOrFail($id);
+        Gate::authorize('approve', $peticio);
+
+        $this->peticioExtraordinaria = $id;
+        $this->missatge = '';
+        $this->error = '';
+    }
+
+    /**
+     * Tanca l'advertència sense efectuar l'autorització.
+     */
+    public function cancelLarAutoritzacioExtraordinaria(): void
+    {
+        $this->peticioExtraordinaria = null;
+    }
+
+    /**
+     * Confirma la selecció prèvia i revalida els permisos abans d'autoritzar.
+     */
+    public function confirmarAutoritzacioExtraordinaria(): void
+    {
+        abort_if($this->peticioExtraordinaria === null, 403);
+        $this->tramitarAutoritzacio($this->peticioExtraordinaria, true);
+    }
+
+    /**
+     * Reutilitza el circuit de resolució firmada amb el termini ordinari o extraordinari.
+     */
+    private function tramitarAutoritzacio(int $id, bool $extraordinaria = false): void
+    {
         $this->missatge = '';
         $this->error = '';
         $peticio = AssumpteParticular::query()->findOrFail($id);
@@ -165,7 +210,8 @@ class AssumpteParticularDireccionPanel extends Component
             app(AssumpteParticularService::class)->autoritzar(
                 (int) $peticio->id,
                 (string) authUser()->dni,
-                $document
+                $document,
+                $extraordinaria
             );
         } catch (AssumpteParticularException $exception) {
             $this->error = $exception->getMessage();
@@ -173,6 +219,7 @@ class AssumpteParticularDireccionPanel extends Component
         }
 
         $this->missatge = 'La petició s’ha autoritzat i arxivat correctament.';
+        $this->peticioExtraordinaria = null;
         $this->recarregar();
     }
 
