@@ -7,13 +7,19 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Intranet\Http\Controllers\GrupoController;
+use Intranet\Entities\Grupo;
+use Intranet\Entities\Profesor;
 use Intranet\Services\Document\PdfService;
+use Intranet\UI\Botones\BotonImg;
+use Intranet\UI\Panels\Panel;
 use Mockery;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use ReflectionClass;
 use Tests\TestCase;
 
 /**
- * Verifica la selecció d'alumnat per als carnets de grup amb una BD aïllada.
+ * Verifica la selecció d'alumnat i la visibilitat dels carnets amb una BD aïllada.
  */
 class GrupoCarnetTest extends TestCase
 {
@@ -37,6 +43,53 @@ class GrupoCarnetTest extends TestCase
             $table->string('idAlumno');
             $table->string('idGrupo');
         });
+        Schema::create('cursos', function (Blueprint $table): void {
+            $table->id();
+            $table->boolean('activo');
+        });
+    }
+
+    /**
+     * Evita duplicats i conserva l'accés de Direcció i dels tutors al seu grup.
+     * Aïlla els helpers d'autenticació substituïts per altres proves de controladors.
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_boto_carnet_unic_amb_rols_solapats_i_visibilitat_correcta(): void
+    {
+        foreach ([
+            [3 * 2 * 17, 'DOCENT', 1],
+            [3 * 2 * 17, 'ALTRE', 1],
+            [3 * 2, 'ALTRE', 1],
+            [3 * 17, 'DOCENT', 1],
+            [3 * 17, 'ALTRE', 0],
+            [3, 'DOCENT', 0],
+        ] as [$roles, $tutor, $expected]) {
+            $teacher = new Profesor();
+            $teacher->setRawAttributes(['dni' => 'DOCENT', 'rol' => $roles, 'departamento' => null]);
+            $this->actingAs($teacher, 'profesor');
+
+            $group = new Grupo();
+            $group->setRawAttributes(['codigo' => 'G1', 'tutor' => $tutor]);
+            $visibleButtons = 0;
+            $panel = Mockery::mock(Panel::class);
+            $panel->shouldReceive('setBotonera')->once();
+            $panel->shouldReceive('setBoton')->andReturnUsing(
+                function (string $area, BotonImg $button) use ($group, &$visibleButtons): void {
+                    if ($this->getProtectedProperty($button, 'href') === 'grupo.carnet'
+                        && $button->render($group) !== '') {
+                        $visibleButtons++;
+                    }
+                }
+            );
+
+            $reflection = new ReflectionClass(GrupoController::class);
+            $controller = $reflection->newInstanceWithoutConstructor();
+            $reflection->getProperty('panel')->setValue($controller, $panel);
+            $this->callProtectedMethod($controller, 'iniBotones');
+
+            $this->assertSame($expected, $visibleButtons, "Rols {$roles}, tutor {$tutor}");
+        }
     }
 
     /**

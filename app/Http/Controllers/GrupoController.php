@@ -100,14 +100,17 @@ class GrupoController extends IntranetController
 
 
     /**
-     *
+     * Configura les accions del grup sense duplicar carnets quan se solapen rols.
      */
     protected function iniBotones()
     {
         $this->panel->setBotonera([], ['pdf', 'horario']);
         $this->panel->setBoton('grid', new BotonImg('grupo.detalle', ['img' => 'fa-group']));
-        $this->panel->setBoton('grid', new BotonImg('grupo.carnet', ['roles' => config(self::DIRECCION)]));
-        $this->panel->setBoton('grid', new BotonImg('grupo.carnet', ['roles' => config(self::TUTOR),'where'=>['tutor','==',AuthUser()->dni]]));
+        if (userIsAllow(config(self::DIRECCION))) {
+            $this->panel->setBoton('grid', new BotonImg('grupo.carnet', ['roles' => config(self::DIRECCION)]));
+        } else {
+            $this->panel->setBoton('grid', new BotonImg('grupo.carnet', ['roles' => config(self::TUTOR), 'where' => ['tutor', '==', AuthUser()->dni]]));
+        }
         $this->panel->setBoton('grid', new BotonImg('grupo.edit', ['roles' => config(self::DIRECCION)]));
         $this->panel->setBoton('grid',new BotonImg('equipo.grupo',['img' => 'fa-graduation-cap']));
         $this->panel->setBoton(

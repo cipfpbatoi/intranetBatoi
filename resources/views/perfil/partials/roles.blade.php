@@ -7,7 +7,7 @@
 
 @if ($isAlumnoProfile)
     <div class="form-group">
-        <label class="control-label col-md-3 col-sm-3 col-xs-12">DA</label>
+        <label class="control-label col-md-3 col-sm-3 col-xs-12">Dificultats Aprenentatge / NEE</label>
         <div class="col-md-6 col-sm-6 col-xs-12" style="display:flex;align-items:center;min-height:34px;">
             <input type="hidden" name="DA" value="0">
             <label style="display:flex;align-items:center;margin:0;font-weight:normal;">
