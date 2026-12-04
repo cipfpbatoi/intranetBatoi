@@ -68,3 +68,28 @@ La importació revalida relacions i guarda cada estada en una transacció.
 El resum final mostra creades, existents i pendents. Si hi ha un error tècnic,
 poden haver-se guardat estades anteriors; repetir l'ordre reutilitza la clau
 idempotent i no les duplica. No modifica ITACA ni envia correus.
+
+### Confirmació detallada i centres amb un altre nom
+
+Abans de la confirmació global, `itaca:import --manual` mostra cada estada
+amb nom i NIA de l'alumnat local, empresa/CIF, centre local de destí, dates,
+hores i resultat previst. Llista també els centres nous sense duplicats,
+amb codi, adreça i localitat, i els centres reutilitzats amb el criteri.
+Els canvis de nom es mostren separadament com a nom anterior i nom d'ITACA.
+
+La coincidència per codi té prioritat. Sense codi coincident, es comparen
+nom i adreça informada sense accents, diferències de caixa ni espais
+repetits. No s'interpreten abreviatures de carrers. Si no hi ha coincidència
+segura, els vincles de l'instructor per NIF en `centros_instructores` o en
+FCT/col·laboracions permeten suggerir centres de la mateixa empresa.
+Cal seleccionar explícitament un candidat; l'opció predeterminada és deixar
+l'estada pendent. No s'oferixen candidats amb un altre codi ITACA.
+
+Seleccionar no guarda res. La confirmació global accepta les estades i els
+canvis de nom mostrats. Cada canvi es guarda en la transacció de l'estada,
+conservant l'ID del centre i les relacions. La importació revalida el criteri,
+el destí i l'estat mostrat: si han canviat o són ambigus, queda pendent.
+Els canvis efectuats pel mateix lot es tenen en compte per a les estades
+següents. Decisions contradictòries sobre el mateix centre o codi ITACA es
+marquen pendents abans de confirmar. Les estades ja existents no renomenen
+centres ni reassignen dades antigues.

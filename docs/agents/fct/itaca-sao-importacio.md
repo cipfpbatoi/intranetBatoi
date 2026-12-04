@@ -133,3 +133,22 @@ inicials dels DNI de huit dígits i els NIE.
 - En importar, cada estada i les seues altes es guarden en una transacció;
   repetir-la no duplica l'estada. Afegir codis o dades de fitxa no canvia
   la clau idempotent actual.
+
+## Conciliació confirmada de centres
+
+- L'ordre d'importació presenta el pla per estada i el detall dels centres
+  nous i reutilitzats abans de guardar; els canvis de nom són explícits.
+- L'adreça informada pot identificar un centre amb un altre nom; les adreces
+  buides no generen coincidències. Es mantenen les normalitzacions actuals,
+  sense aproximacions d'abreviatures.
+- L'instructor suggerix candidats dins de la mateixa empresa des del pivot
+  `centros_instructores` i de FCT/col·laboracions. Cal seleccionar un candidat
+  compatible o deixar pendent; no es crea un duplicat si hi ha candidats
+  sense resoldre o un conflicte de codi.
+- Reutilitzar un centre confirmat permet actualitzar el seu nom al d'ITACA.
+  És l'excepció explícita a conservar dades locals informades; la resta de
+  camps manté la regla d'omplir només buits. Es conserva l'ID i el llegat.
+- El pla roman en memòria i fixa el destí mostrat. Es revaliden coincidències
+  i estat abans de guardar, i les decisions contradictòries de tot el lot es
+  deixen pendents. Cancel·lar no renomena ni crea centres. Les estades ja
+  importades no tenen efectes addicionals.

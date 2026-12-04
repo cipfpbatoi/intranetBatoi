@@ -23,11 +23,12 @@ class ItacaFePreflightTest extends TestCase
         DB::setDefaultConnection('sqlite');
         DB::purge('sqlite');
         foreach ([
-            'alumnos' => ['nia'], 'ciclos' => ['id', 'ciclo', 'cliteral', 'vliteral'],
+            'alumnos' => ['nia', 'nombre', 'apellido1', 'apellido2'], 'ciclos' => ['id', 'ciclo', 'cliteral', 'vliteral'],
             'empresas' => ['id', 'cif', 'nombre', 'direccion', 'localidad', 'telefono', 'email', 'creador',
                 'europa', 'sao', 'dependent_gva', 'data_signatura', 'created_at', 'updated_at'],
             'centros' => ['id', 'idEmpresa', 'nombre', 'direccion', 'localidad', 'telefono', 'email',
                 'codiPostal', 'idSao', 'created_at', 'updated_at'],
+            'centros_instructores' => ['idCentro', 'idInstructor'],
             'instructores' => ['dni', 'name', 'surnames', 'telefono', 'email', 'departamento'],
             'colaboraciones' => ['id', 'idCentro', 'idCiclo', 'tutor', 'contacto', 'telefono', 'email',
                 'puestos', 'estado', 'created_at', 'updated_at'],
@@ -49,7 +50,7 @@ class ItacaFePreflightTest extends TestCase
         \Illuminate\Support\Facades\Event::fake([
             \Intranet\Events\ActivityReport::class, \Intranet\Events\FctCreated::class,
         ]);
-        DB::table('alumnos')->insert(['nia' => '12345678']);
+        DB::table('alumnos')->insert(['nia' => '12345678', 'nombre' => 'Alumna', 'apellido1' => 'De', 'apellido2' => 'Proves']);
         DB::table('ciclos')->insert(['id' => '1', 'ciclo' => 'Cicle de proves']);
         DB::table('empresas')->insert(['id' => '2', 'cif' => 'B12345678']);
         DB::table('centros')->insert(['id' => '3', 'idEmpresa' => '2', 'nombre' => 'Centre de proves']);
@@ -246,6 +247,276 @@ class ItacaFePreflightTest extends TestCase
                 $this->assertDatabaseCount($table, 0);
             }
         }
+    }
+
+    /** El resum mostra l'alumna i el canvi; guardar preserva ID, relacions i dades locals. */
+    public function test_pla_renomena_per_adreca_nomes_en_importar_i_reutilitza_en_repetir(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Nom anterior', 'direccion' => 'Carrer de Proves 1', 'email' => 'local@example.test']);
+        $record = $this->record($this->completeDetails());
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$record], fn () => $this->fail('L’adreça única no requerix selecció.'));
+        $detail = $plan->entries[0]['detail'];
+        $this->assertSame('Alumna De Proves', $detail['alumnat']);
+        $this->assertSame('3', $detail['id_centre']);
+        $this->assertSame('Nom anterior', $detail['nom_anterior']);
+        $this->assertSame('Adreça', $detail['criteri']);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Nom anterior', 'itacaCode' => null]);
+        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves', 'itacaCode' => 'CT-001', 'email' => 'local@example.test']);
+        $this->assertDatabaseCount('centros', 1);
+        $this->assertDatabaseHas('colaboraciones', ['id' => 4, 'idCentro' => 3]);
+        $plan->prepare([$record], fn () => null);
+        $this->assertSame(2, $plan->totals()['existent']);
+        $this->assertSame(2, $plan->import('12345678A')->existents);
+        $this->assertDatabaseCount('alumno_fcts', 2);
+    }
+
+    /** Un instructor compartit proposa candidats locals únics, mai d'una altra empresa. */
+    public function test_candidats_per_vincle_directe_i_historic_exigixen_seleccio(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Seu antiga', 'direccion' => 'Carrer antic', 'localidad' => 'Alcoi']);
+        DB::table('centros')->insert([
+            ['id' => 8, 'idEmpresa' => 2, 'nombre' => 'Segona seu', 'direccion' => 'Carrer 8', 'localidad' => 'Alcoi'],
+            ['id' => 9, 'idEmpresa' => 999, 'nombre' => 'Empresa aliena', 'direccion' => 'Carrer 9', 'localidad' => 'Alcoi'],
+        ]);
+        DB::table('centros_instructores')->insert([
+            ['idCentro' => 3, 'idInstructor' => '012345678Z'], ['idCentro' => 9, 'idInstructor' => '12345678Z'],
+        ]);
+        DB::table('colaboraciones')->insert(['id' => 8, 'idCentro' => 8, 'idCiclo' => 1]);
+        DB::table('fcts')->insert(['idColaboracion' => 8, 'idInstructor' => '12345678Z']);
+        $record = $this->record($this->completeDetails());
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $called = 0;
+        $plan->prepare([$record], function ($detail) use (&$called) {
+            $called++;
+            $this->assertSame(['3', '8'], array_column($detail['candidats'], 'id'));
+            return '3';
+        });
+        $this->assertSame(1, $called);
+        $this->assertSame(2, $plan->totals()['importable']);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves']);
+        $this->assertDatabaseHas('centros', ['id' => 8, 'nombre' => 'Segona seu']);
+        $this->assertDatabaseCount('centros', 3);
+    }
+
+    /** Ometre candidats no crea un centre nou encara que l'origen tinga dades suficients. */
+    public function test_candidat_sense_seleccio_o_amb_id_alié_queda_pendent(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Seu antiga']);
+        DB::table('centros_instructores')->insert(['idCentro' => 3, 'idInstructor' => '12345678Z']);
+        $record = $this->record($this->completeDetails());
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        foreach ([null, '999'] as $choice) {
+            $plan->prepare([$record], fn () => $choice);
+            $this->assertSame(2, $plan->totals()['pendent']);
+            $this->assertSame(2, $plan->import('12345678A')->pendents);
+        }
+        $this->assertDatabaseCount('centros', 1);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** Un mateix centre nou compartit es crea una sola vegada per al lot confirmat. */
+    public function test_pla_d_alta_nova_compartit_no_canvia_de_desti_en_el_segon_periode(): void
+    {
+        DB::table('centros')->delete();
+        $record = $this->record($this->completeDetails());
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$record], fn () => null);
+        $this->assertNull($plan->entries[0]['detail']['id_centre']);
+        $this->assertSame('Carrer de Proves 1', $plan->entries[0]['detail']['adreca']);
+        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertDatabaseCount('centros', 1);
+        $this->assertDatabaseCount('alumno_fcts', 2);
+    }
+
+    /** Noms incompatibles per al mateix ID invaliden totes les estades afectades. */
+    public function test_decisions_contradictories_no_renomenen_ni_importen(): void
+    {
+        DB::table('centros')->update(['itacaCode' => 'CT-001']);
+        $first = $this->record($this->completeDetails());
+        $second = $this->record(array_replace($this->completeDetails(), ['centre_treball' => 'Un altre nom']));
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$first, $second], fn () => null);
+        $this->assertSame(4, $plan->totals()['pendent']);
+        $this->assertSame(4, $plan->import('12345678A')->pendents);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves']);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** Un canvi extern de nom invalida el pla sense sobreescriure'l. */
+    public function test_canvi_d_estat_entre_pla_i_guardat_deixa_pendent(): void
+    {
+        $record = $this->record($this->completeDetails());
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$record, $record], fn () => null);
+        DB::table('centros')->update(['nombre' => 'Canvi extern']);
+        $result = $plan->import('12345678A');
+        $this->assertSame(4, $result->pendents);
+        $this->assertSame(0, $result->existents);
+        $this->assertDatabaseHas('centros', ['nombre' => 'Canvi extern', 'itacaCode' => null]);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** L'alta prevista no es redirigix a una fitxa creada després del resum. */
+    public function test_alta_que_ara_coincidix_amb_un_altre_centre_no_es_reutilitza_silenciosament(): void
+    {
+        DB::table('centros')->delete();
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$this->record($this->completeDetails())], fn () => null);
+        DB::table('centros')->insert(['id' => 50, 'idEmpresa' => 2, 'nombre' => 'Centre de proves', 'itacaCode' => 'CT-001']);
+        $this->assertSame(2, $plan->import('12345678A')->pendents);
+        $this->assertDatabaseCount('centros', 1);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** Les adreces buides no identifiquen fitxes i els codis conflictius no es canvien. */
+    public function test_adreces_buides_i_codi_conflictiu_per_instructor_no_generen_coincidencia(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Un altre', 'direccion' => '']);
+        $record = $this->record(array_replace($this->completeDetails(), ['centre' => ['direccion' => '  ', 'localidad' => 'Alcoi']]));
+        $this->assertSame(2, (new ItacaFeImportService())->preview($record)->pendents);
+        DB::table('centros_instructores')->insert(['idCentro' => 3, 'idInstructor' => '12345678Z']);
+        DB::table('centros')->update(['itacaCode' => 'ALTRE']);
+        $preview = (new ItacaFeImportService())->preview($this->record($this->completeDetails()));
+        $this->assertSame(2, $preview->pendents);
+        $this->assertStringContainsString('altre codi', $preview->avisos()[0]);
+    }
+
+    /** Una fallada SQL desfà també el canvi de nom confirmat. */
+    public function test_rollback_conserva_el_nom_antic_i_la_decisio(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Nom antic', 'direccion' => 'Carrer de Proves 1']);
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$this->record($this->completeDetails())], fn () => null);
+        DB::statement("CREATE TRIGGER reject_placement BEFORE INSERT ON alumno_fcts BEGIN SELECT RAISE(ABORT, 'Fallada de prova'); END");
+        try {
+            $plan->import('12345678A');
+            $this->fail('La fallada SQL ha de propagar-se.');
+        } catch (\Illuminate\Database\QueryException) {
+            $this->assertSame('Nom antic', $plan->entries[0]['detail']['decisio']->expected['nombre']);
+            $this->assertDatabaseHas('centros', ['nombre' => 'Nom antic', 'itacaCode' => null]);
+            $this->assertDatabaseCount('alumno_fcts', 0);
+        }
+    }
+
+    /** La revalidació repetix la coincidència i rebutja ambigüitats aparegudes després del resum. */
+    public function test_nova_coincidencia_per_adreca_invalida_el_desti_confirmat(): void
+    {
+        DB::table('centros')->update(['direccion' => 'Carrer de Proves 1']);
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$this->record($this->completeDetails())], fn () => null);
+        DB::table('centros')->insert(['idEmpresa' => 2, 'nombre' => 'Una altra seu', 'direccion' => 'Carrer de Proves 1']);
+        $this->assertSame(2, $plan->import('12345678A')->pendents);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'itacaCode' => null]);
+    }
+
+    /** Un vincle d'instructor eliminat invalida la selecció encara que el centre no canvie. */
+    public function test_vincle_manual_desaparegut_invalida_el_pla(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Nom antic']);
+        DB::table('centros_instructores')->insert(['idCentro' => 3, 'idInstructor' => '12345678Z']);
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$this->record($this->completeDetails())], fn () => '3');
+        DB::table('centros_instructores')->delete();
+        $this->assertSame(2, $plan->import('12345678A')->pendents);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Nom antic', 'itacaCode' => null]);
+    }
+
+    /** Un candidat amb codi incompatible no oculta un altre candidat seleccionable. */
+    public function test_candidat_incompatible_no_oculta_els_compatibles(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Seu incompatible', 'itacaCode' => 'ALTRE']);
+        DB::table('centros')->insert(['id' => 8, 'idEmpresa' => 2, 'nombre' => 'Seu compatible']);
+        DB::table('centros_instructores')->insert([
+            ['idCentro' => 3, 'idInstructor' => '12345678Z'], ['idCentro' => 8, 'idInstructor' => '12345678Z'],
+        ]);
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$this->record($this->completeDetails())], function ($detail) {
+            $this->assertSame(['8'], array_column($detail['candidats'], 'id'));
+            return '8';
+        });
+        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'itacaCode' => 'ALTRE', 'nombre' => 'Seu incompatible']);
+        $this->assertDatabaseHas('centros', ['id' => 8, 'itacaCode' => 'CT-001', 'nombre' => 'Centre de proves']);
+    }
+
+    /** Els IDs i vincles creats pel mateix lot no invaliden les altres seus ja confirmades. */
+    public function test_empresa_nova_amb_dues_seus_noves_i_el_mateix_instructor(): void
+    {
+        foreach (['colaboraciones', 'instructores', 'centros', 'empresas'] as $table) {
+            DB::table($table)->delete();
+        }
+        $first = $this->record($this->completeDetails());
+        $second = $this->record(array_replace($this->completeDetails(), [
+            'codi_centre' => 'CT-002', 'centre_treball' => 'Segona seu',
+            'centre' => ['direccion' => 'Carrer 2', 'localidad' => 'Alcoi'],
+        ]));
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$first, $second], fn () => null);
+        $this->assertSame(4, $plan->totals()['importable']);
+        $saved = $plan->import('12345678A');
+        $this->assertSame([], $saved->avisos());
+        $this->assertSame(4, $saved->creades);
+        $this->assertDatabaseCount('empresas', 1);
+        $this->assertDatabaseCount('centros', 2);
+        $this->assertDatabaseCount('alumno_fcts', 4);
+        $this->assertSame(1, DB::table('centros')->distinct()->count('idEmpresa'));
+    }
+
+    /** El mateix codi d'origen no es pot confirmar per a dos IDs locals. */
+    public function test_codi_itaca_amb_dos_destins_locals_deixa_tots_dos_pendents(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Primera seu', 'direccion' => 'Carrer 1']);
+        DB::table('centros')->insert(['id' => 8, 'idEmpresa' => 2, 'nombre' => 'Segona seu', 'direccion' => 'Carrer 2']);
+        $first = $this->record(array_replace($this->completeDetails(), [
+            'centre_treball' => 'Primera seu', 'centre' => ['direccion' => 'Carrer 1', 'localidad' => 'Alcoi'],
+        ]));
+        $second = $this->record(array_replace($this->completeDetails(), [
+            'centre_treball' => 'Segona seu', 'centre' => ['direccion' => 'Carrer 2', 'localidad' => 'Alcoi'],
+        ]));
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$first, $second], fn () => null);
+        $this->assertSame(4, $plan->totals()['pendent']);
+        $this->assertSame(4, $plan->import('12345678A')->pendents);
+        $this->assertSame(0, DB::table('centros')->whereNotNull('itacaCode')->count());
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** Un vincle nou creat en reutilitzar una seu no bloqueja una altra alta confirmada. */
+    public function test_vincle_creat_en_centre_reutilitzat_no_bloqueja_una_altra_seu_nova(): void
+    {
+        $first = $this->record($this->completeDetails());
+        $second = $this->record(array_replace($this->completeDetails(), [
+            'codi_centre' => 'CT-002', 'centre_treball' => 'Segona seu',
+            'centre' => ['direccion' => 'Carrer 2', 'localidad' => 'Alcoi'],
+        ]));
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
+        $plan->prepare([$first, $second], fn () => null);
+        $this->assertSame(4, $plan->totals()['importable']);
+        $saved = $plan->import('12345678A');
+        $this->assertSame([], $saved->avisos());
+        $this->assertSame(4, $saved->creades);
+        $this->assertDatabaseCount('centros', 2);
+    }
+
+    /** Les estades ja guardades mostren el destí real i no provoquen canvis de nom. */
+    public function test_estades_existents_no_renomenen_el_centre(): void
+    {
+        $record = $this->record($this->completeDetails());
+        $service = new ItacaFeImportService();
+        $this->assertSame(2, $service->import($record, '12345678A')->creades);
+        DB::table('centros')->update(['nombre' => 'Nom local conservat']);
+        $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan($service);
+        $plan->prepare([$record], fn () => null);
+        $this->assertSame(2, $plan->totals()['existent']);
+        $this->assertSame('Nom local conservat', $plan->entries[0]['detail']['centre']);
+        $this->assertSame(2, $plan->import('12345678A')->existents);
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Nom local conservat']);
     }
 
     /** Dades fictícies mínimes per provar altes sense dependre d'ITACA. */

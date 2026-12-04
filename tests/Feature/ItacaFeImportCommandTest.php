@@ -25,11 +25,12 @@ class ItacaFeImportCommandTest extends TestCase
         DB::setDefaultConnection('sqlite');
         DB::purge('sqlite');
         foreach ([
-            'alumnos' => ['nia'], 'ciclos' => ['id', 'ciclo', 'cliteral', 'vliteral'],
+            'alumnos' => ['nia', 'nombre', 'apellido1', 'apellido2'], 'ciclos' => ['id', 'ciclo', 'cliteral', 'vliteral'],
             'empresas' => ['id', 'cif', 'nombre', 'direccion', 'localidad', 'telefono', 'email', 'creador',
                 'europa', 'sao', 'dependent_gva', 'data_signatura', 'created_at', 'updated_at'],
             'centros' => ['id', 'idEmpresa', 'nombre', 'direccion', 'localidad', 'telefono', 'email',
                 'codiPostal', 'idSao', 'created_at', 'updated_at'],
+            'centros_instructores' => ['idCentro', 'idInstructor'],
             'instructores' => ['dni', 'name', 'surnames', 'telefono', 'email', 'departamento'],
             'colaboraciones' => ['id', 'idCentro', 'idCiclo', 'tutor', 'contacto', 'telefono', 'email',
                 'puestos', 'estado', 'created_at', 'updated_at'],
@@ -53,7 +54,7 @@ class ItacaFeImportCommandTest extends TestCase
         ]);
         Schema::create('profesores', fn (Blueprint $table) => $table->string('dni'));
         DB::table('profesores')->insert(['dni' => '12345678Z']);
-        DB::table('alumnos')->insert(['nia' => '12345678']);
+        DB::table('alumnos')->insert(['nia' => '12345678', 'nombre' => 'Alumna', 'apellido1' => 'De', 'apellido2' => 'Proves']);
         DB::table('ciclos')->insert(['id' => '1', 'ciclo' => 'Cicle de proves']);
         DB::table('empresas')->insert(['id' => '2', 'cif' => 'B12345678']);
         DB::table('centros')->insert(['id' => '3', 'idEmpresa' => '2', 'nombre' => 'Centre de proves']);
@@ -198,6 +199,78 @@ class ItacaFeImportCommandTest extends TestCase
             ->expectsConfirmation('Vols importar les estades vàlides en la intranet?', 'yes')
             ->expectsOutput('Estades creades: 2. Existents: 2. Pendents: 0.')->assertSuccessful();
         $this->assertDatabaseCount('alumno_fcts', 2);
+    }
+
+    /** El detall i el canvi de nom es mostren abans de confirmar; cancel·lar no renomena. */
+    public function test_mostra_alumna_desti_i_canvi_de_nom_abans_de_cancel_lar(): void
+    {
+        DB::table('empresas')->update(['nombre' => 'Empresa de proves']);
+        DB::table('centros')->update(['nombre' => 'Seu antiga', 'direccion' => 'Carrer 1', 'localidad' => 'Alcoi']);
+        $record = $this->record(['codi_centre' => 'CT-1', 'centre' => ['direccion' => 'Carrer 1', 'localidad' => 'Alcoi']]);
+        $this->reading([$record]);
+        $this->artisan('itaca:import --manual')
+            ->expectsQuestion('DNI del professor que s’autentica', '012345678Z')
+            ->expectsQuestion('Cognom del tutor per cercar candidats', 'PROVES')
+            ->expectsTable(['Alumnat', 'NIA', 'Empresa / CIF', 'Centre de destí', 'Inici', 'Fi', 'Hores', 'Resultat'], [
+                ['Alumna De Proves', '12345678', 'Empresa de proves (B12345678)', '#3 Seu antiga', '2026-03-01', '2026-04-30', 100, 'importable'],
+                ['Alumna De Proves', '12345678', 'Empresa de proves (B12345678)', '#3 Seu antiga', '2026-05-01', '2026-06-30', 100, 'importable'],
+            ])
+            ->expectsTable(['ID', 'Nom anterior', 'Nom d’ITACA', 'Criteri'], [[3, 'Seu antiga', 'Centre de proves', 'Adreça']])
+            ->expectsConfirmation('Vols importar les estades vàlides en la intranet?', 'no')
+            ->assertSuccessful();
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Seu antiga', 'itacaCode' => null]);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** L'alta de centre apareix una sola vegada, amb adreça, codi i empresa. */
+    public function test_llista_centres_nous_sense_duplicats_abans_de_confirmar(): void
+    {
+        DB::table('empresas')->update(['nombre' => 'Empresa de proves']);
+        DB::table('centros')->delete();
+        $record = $this->record(['codi_centre' => 'CT-1', 'centre' => ['direccion' => 'Carrer 1', 'localidad' => 'Alcoi']]);
+        $this->reading([$record]);
+        $this->artisan('itaca:import --manual')
+            ->expectsQuestion('DNI del professor que s’autentica', '012345678Z')
+            ->expectsQuestion('Cognom del tutor per cercar candidats', 'PROVES')
+            ->expectsOutput('Centres nous: 1')
+            ->expectsTable(['Empresa', 'CIF', 'Centre nou', 'Codi ITACA', 'Adreça', 'Localitat'], [
+                ['Empresa de proves', 'B12345678', 'Centre de proves', 'CT-1', 'Carrer 1', 'Alcoi'],
+            ])
+            ->expectsConfirmation('Vols importar les estades vàlides en la intranet?', 'yes')
+            ->expectsOutput('Estades creades: 2. Existents: 0. Pendents: 0.')->assertSuccessful();
+        $this->assertDatabaseCount('centros', 1);
+    }
+
+    /** La selecció d'instructor es demana una vegada i la confirmació global aplica el nom. */
+    public function test_selecciona_centre_per_instructor_i_confirma_el_canvi_de_nom(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Seu antiga']);
+        DB::table('centros_instructores')->insert(['idCentro' => 3, 'idInstructor' => '12345678Z']);
+        $this->reading([$this->record(['codi_centre' => 'CT-1'])]);
+        $this->artisan('itaca:import --manual')
+            ->expectsQuestion('DNI del professor que s’autentica', '012345678Z')
+            ->expectsQuestion('Cognom del tutor per cercar candidats', 'PROVES')
+            ->expectsChoice('Quin centre existent correspon al centre d’ITACA?', '#3 Seu antiga', ['Deixar pendent', '#3 Seu antiga'])
+            ->expectsConfirmation('Vols importar les estades vàlides en la intranet?', 'yes')
+            ->expectsOutput('Estades creades: 2. Existents: 0. Pendents: 0.')->assertSuccessful();
+        $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves', 'itacaCode' => 'CT-1']);
+        $this->assertDatabaseCount('centros', 1);
+    }
+
+    /** Si es deixa pendent, no es crea un duplicat ni es demana confirmar una alta. */
+    public function test_deixar_centre_pendent_no_crea_cap_fitxa(): void
+    {
+        DB::table('centros')->update(['nombre' => 'Seu antiga']);
+        DB::table('centros_instructores')->insert(['idCentro' => 3, 'idInstructor' => '12345678Z']);
+        $this->reading([$this->record(['codi_centre' => 'CT-1'])]);
+        $this->artisan('itaca:import --manual')
+            ->expectsQuestion('DNI del professor que s’autentica', '012345678Z')
+            ->expectsQuestion('Cognom del tutor per cercar candidats', 'PROVES')
+            ->expectsChoice('Quin centre existent correspon al centre d’ITACA?', 'Deixar pendent', ['Deixar pendent', '#3 Seu antiga'])
+            ->expectsOutput('Estades importables: 0. Existents: 0. Pendents: 2.')->assertSuccessful();
+        $this->assertDatabaseHas('centros', ['nombre' => 'Seu antiga', 'itacaCode' => null]);
+        $this->assertDatabaseCount('centros', 1);
+        $this->assertDatabaseCount('alumno_fcts', 0);
     }
 
     /** Retorna una FE amb dos períodes distingibles i dades fictícies. */

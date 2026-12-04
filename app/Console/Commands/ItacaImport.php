@@ -8,6 +8,7 @@ use Facebook\WebDriver\Remote\RemoteWebDriver;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
 use Intranet\Application\AlumnoFct\ItacaFeImportService;
+use Intranet\Application\AlumnoFct\ItacaFeImportPlan;
 use Intranet\Entities\Profesor;
 use Intranet\Sao\ItacaFeReader;
 use Intranet\Services\Automation\ItacaSessionService;
@@ -70,35 +71,19 @@ class ItacaImport extends Command
             $this->error('Lectura incompleta. No s’ha importat cap dada. Pas: '.($stage ?? ($session['code'] ?? 'reading_failed')));
             return self::FAILURE;
         }
-        $ready = $existing = $pending = 0;
-        $warnings = [];
-        $new = [];
-        $seenImportable = [];
-        foreach ($reading['records'] as $record) {
-            foreach ($record->estades as $placement) {
-                $key = $record->identityKey($placement);
-                if (isset($seenImportable[$key])) {
-                    $existing++;
-                    continue;
-                }
-                $check = $imports->preview($record->withPlacements([$placement]));
-                if ($check->importables > 0) {
-                    $seenImportable[$key] = true;
-                }
-                $ready += $check->importables;
-                $existing += $check->existents;
-                $pending += $check->pendents;
-                $warnings = array_merge($warnings, $check->avisos());
-                foreach ($check->altes as $type => $identities) {
-                    $new[$type] = ($new[$type] ?? []) + $identities;
-                }
-            }
-        }
+        $plan = new ItacaFeImportPlan($imports);
+        $plan->prepare($reading['records'], fn (array $detail) => $this->chooseCentre($detail));
+        $totals = $plan->totals();
+        $ready = $totals['importable'];
+        $existing = $totals['existent'];
+        $pending = $totals['pendent'];
+        $this->showPlan($plan);
+        $warnings = array_values(array_unique(array_filter(array_map(
+            fn ($entry) => $entry['detail']['estat'] === 'pendent' ? $entry['detail']['motiu'] : null,
+            $plan->entries
+        ))));
         $this->info("Estades importables: {$ready}. Existents: {$existing}. Pendents: {$pending}.");
-        foreach (['empresa' => 'Empreses', 'centre' => 'Centres', 'instructor' => 'Instructors', 'colaboracio' => 'Col·laboracions'] as $type => $label) {
-            $this->info($label.': '.count($new[$type] ?? []).' altes previstes.');
-        }
-        foreach (array_unique($warnings) as $warning) {
+        foreach ($warnings as $warning) {
             $this->warn($warning);
         }
         if ($ready === 0) {
@@ -110,16 +95,12 @@ class ItacaImport extends Command
             return self::SUCCESS;
         }
         $shownWarnings = $warnings;
-        $created = $existing = $pending = 0;
-        $warnings = [];
         try {
-            foreach ($reading['records'] as $record) {
-                $result = $imports->import($record, $teacherId);
-                $created += $result->creades;
-                $existing += $result->existents;
-                $pending += $result->pendents;
-                $warnings = array_merge($warnings, $result->avisos());
-            }
+            $result = $plan->import($teacherId);
+            $created = $result->creades;
+            $existing = $result->existents;
+            $pending = $result->pendents;
+            $warnings = $result->avisos();
         } catch (Throwable) {
             $this->error('Importació interrompuda per un error tècnic. Pot haver-hi estades ja guardades; repetir la importació no les duplicarà.');
             return self::FAILURE;
@@ -130,4 +111,65 @@ class ItacaImport extends Command
         $this->info("Estades creades: {$created}. Existents: {$existing}. Pendents: {$pending}.");
         return self::SUCCESS;
     }
+
+    /** Mostra candidats de la mateixa empresa; deixar pendent és l'opció predeterminada. */
+    private function chooseCentre(array $detail): ?string
+    {
+        $this->info('Centre d’ITACA: '.$detail['centre_itaca'].' — '.$detail['empresa'].' ('.$detail['cif'].')');
+        $this->table(['ID', 'Centre existent', 'Adreça', 'Localitat', 'Criteri'], array_map(
+            fn ($candidate) => [$candidate['id'], $candidate['nom'], $candidate['adreca'], $candidate['localitat'], $candidate['motiu']],
+            $detail['candidats']
+        ));
+        $options = ['Deixar pendent'];
+        $ids = [];
+        foreach ($detail['candidats'] as $candidate) {
+            $label = '#'.$candidate['id'].' '.$candidate['nom'];
+            $options[] = $label;
+            $ids[$label] = $candidate['id'];
+        }
+        $choice = $this->choice('Quin centre existent correspon al centre d’ITACA?', $options, 0);
+        return $ids[$choice] ?? null;
+    }
+
+    /** Presenta totes les estades i les altes/canvis de nom abans de la confirmació global. */
+    private function showPlan(ItacaFeImportPlan $plan): void
+    {
+        $rows = $new = $reused = $renames = [];
+        foreach ($plan->entries as $entry) {
+            $detail = $entry['detail'];
+            $destination = $detail['id_centre'] === null ? $detail['centre'] : '#'.$detail['id_centre'].' '.$detail['centre'];
+            $rows[] = [$detail['alumnat'], $detail['nia'], $detail['empresa'].' ('.$detail['cif'].')',
+                $destination, $detail['inici'], $detail['fi'], $detail['hores'],
+                $detail['estat'].($detail['motiu'] === '' ? '' : ': '.$detail['motiu'])];
+            if ($detail['estat'] !== 'importable') {
+                continue;
+            }
+            $identity = $detail['cif'].'|'.($detail['codi'] ?? $detail['centre_itaca']);
+            if ($detail['id_centre'] === null) {
+                $new[$identity] = [$detail['empresa'], $detail['cif'], $detail['centre_itaca'],
+                    $detail['codi'], $detail['adreca'], $detail['localitat']];
+            } else {
+                $reused[$detail['id_centre']] = [$detail['id_centre'], $detail['centre'], $detail['criteri']];
+                if ($detail['nom_anterior'] !== null) {
+                    $renames[$detail['id_centre']] = [$detail['id_centre'], $detail['nom_anterior'],
+                        $detail['centre_itaca'], $detail['criteri']];
+                }
+            }
+        }
+        $this->info('Estades previstes');
+        $this->table(['Alumnat', 'NIA', 'Empresa / CIF', 'Centre de destí', 'Inici', 'Fi', 'Hores', 'Resultat'], $rows);
+        $this->info('Centres nous: '.count($new));
+        if ($new !== []) {
+            $this->table(['Empresa', 'CIF', 'Centre nou', 'Codi ITACA', 'Adreça', 'Localitat'], array_values($new));
+        }
+        if ($reused !== []) {
+            $this->info('Centres reutilitzats');
+            $this->table(['ID', 'Nom actual', 'Criteri'], array_values($reused));
+        }
+        if ($renames !== []) {
+            $this->info('Canvis de nom que s’aplicaran en confirmar');
+            $this->table(['ID', 'Nom anterior', 'Nom d’ITACA', 'Criteri'], array_values($renames));
+        }
+    }
+
 }

@@ -10,7 +10,6 @@ use Intranet\Application\Empresa\SaoCompanyDataUpdater;
 use RuntimeException;
 use Intranet\Entities\Alumno;
 use Intranet\Entities\AlumnoFct;
-use Intranet\Entities\Centro;
 use Intranet\Entities\Ciclo;
 use Intranet\Entities\Colaboracion;
 use Intranet\Entities\Empresa;
@@ -27,20 +26,26 @@ final class ItacaFeImportService
 {
     /**
      * Importa les estades que es poden relacionar de forma segura.
+     *
+     * @param array<string, ItacaFeCentreDecision> $confirmedCentres Destins mostrats i confirmats.
      */
-    public function import(ItacaFctImportRecord $record, string $idProfesor): ItacaFeImportResult
+    public function import(ItacaFctImportRecord $record, string $idProfesor, array $confirmedCentres = []): ItacaFeImportResult
     {
-        return $this->process($record, $idProfesor, false);
+        return $this->process($record, $idProfesor, false, $confirmedCentres);
     }
 
-    /** Comprova les mateixes relacions que la importació, sense escriptures. */
-    public function preview(ItacaFctImportRecord $record): ItacaFeImportResult
+    /**
+     * Comprova les mateixes relacions que la importació, sense escriptures.
+     *
+     * @param array<string, string> $selectedCentres IDs seleccionats entre els candidats.
+     */
+    public function preview(ItacaFctImportRecord $record, array $selectedCentres = []): ItacaFeImportResult
     {
-        return $this->process($record, '', true);
+        return $this->process($record, '', true, $selectedCentres);
     }
 
     /** Resol les dependències locals abans de decidir si es persistix. */
-    private function process(ItacaFctImportRecord $record, string $idProfesor, bool $preview): ItacaFeImportResult
+    private function process(ItacaFctImportRecord $record, string $idProfesor, bool $preview, array $centres): ItacaFeImportResult
     {
         $result = new ItacaFeImportResult();
         $alumne = Alumno::find($record->nia);
@@ -54,9 +59,27 @@ final class ItacaFeImportService
             ->get();
         $cicle = $cicles->count() === 1 ? $cicles->first() : null;
 
+        foreach ($record->estades as $estada) {
+            $key = $record->identityKey($estada);
+            $result->detalls[$key] = [
+                'nia' => $record->nia,
+                'alumnat' => $alumne === null ? '' : trim(implode(' ', array_filter([
+                    $alumne->getRawOriginal('nombre'), $alumne->getRawOriginal('apellido1'), $alumne->getRawOriginal('apellido2'),
+                ]))),
+                'empresa' => $estada->nomEmpresa ?? ($estada->empresa['nombre'] ?? ''),
+                'cif' => $estada->companyDocument(), 'centre' => $estada->centreTreball,
+                'centre_itaca' => $estada->centreTreball, 'id_centre' => null,
+                'codi' => $estada->codiCentre, 'adreca' => $estada->centre['direccion'] ?? '',
+                'localitat' => $estada->centre['localidad'] ?? '',
+                'inici' => $estada->dataInici, 'fi' => $estada->dataFi, 'hores' => $estada->hores,
+                'estat' => 'pendent', 'motiu' => '', 'criteri' => '', 'nom_anterior' => null,
+                'decisio' => null, 'candidats' => [],
+            ];
+        }
         if ($alumne === null) {
             foreach ($record->estades as $estada) {
                 $result->addPending("No s'ha trobat l'alumnat amb NIA {$record->nia}.");
+                $result->detalls[$record->identityKey($estada)]['motiu'] = $result->avisos()[0];
             }
 
             return $result;
@@ -68,11 +91,15 @@ final class ItacaFeImportService
                     : "El cicle d'ITACA {$record->cicle} coincidix amb diversos cicles locals; cal revisar-lo.");
             }
 
+            foreach ($result->detalls as &$detail) {
+                $detail['motiu'] = $result->avisos()[0];
+            }
+            unset($detail);
             return $result;
         }
 
         foreach ($record->estades as $estada) {
-            $this->importPlacement($record, $estada, $alumne, $cicle, $idProfesor, $result, $preview);
+            $this->importPlacement($record, $estada, $alumne, $cicle, $idProfesor, $result, $preview, $centres[$record->identityKey($estada)] ?? null);
         }
 
         return $result;
@@ -86,10 +113,12 @@ final class ItacaFeImportService
         Ciclo $cicle,
         string $idProfesor,
         ItacaFeImportResult $result,
-        bool $preview
+        bool $preview,
+        string|ItacaFeCentreDecision|null $decision
     ): void {
         $key = $record->identityKey($estada);
         if (AlumnoFct::query()->where('itacaImportKey', $key)->exists()) {
+            $this->describeExisting($key, $result);
             $result->existents++;
 
             return;
@@ -97,18 +126,19 @@ final class ItacaFeImportService
 
         try {
             if ($preview) {
-                $plan = $this->relations($estada, $cicle, $idProfesor);
+                $plan = $this->relations($estada, $cicle, $idProfesor, $decision);
                 $this->describePlan($plan, $result);
+                $this->describeDetail($plan, $key, $result);
                 $result->importables++;
 
                 return;
             }
 
-            $plan = DB::transaction(function () use ($record, $estada, $alumne, $cicle, $idProfesor, $key): ?array {
+            $plan = DB::transaction(function () use ($record, $estada, $alumne, $cicle, $idProfesor, $key, $decision): ?array {
                 if (AlumnoFct::query()->where('itacaImportKey', $key)->exists()) {
                     return null;
                 }
-                $plan = $this->relations($estada, $cicle, $idProfesor);
+                $plan = $this->relations($estada, $cicle, $idProfesor, $decision);
                 $empresa = $plan['empresa'];
                 $centre = $plan['centre'];
                 $instructor = $plan['instructor'];
@@ -123,6 +153,9 @@ final class ItacaFeImportService
                     if ($empresa->isDirty()) {
                         $empresa->save();
                     }
+                }
+                if ($decision instanceof ItacaFeCentreDecision) {
+                    $centre->nombre = $decision->name;
                 }
                 $centre->idEmpresa = $empresa->id;
                 $centre->itacaCode = $estada->codiCentre ?? $centre->itacaCode;
@@ -156,22 +189,33 @@ final class ItacaFeImportService
                 return $plan;
             });
             if ($plan === null) {
+                $this->describeExisting($key, $result);
                 $result->existents++;
             } else {
                 $this->describePlan($plan, $result);
+                $this->describeDetail($plan, $key, $result);
+                $result->detalls[$key]['estat'] = 'creada';
                 $result->creades++;
+                if ($decision instanceof ItacaFeCentreDecision) {
+                    $decision->expected = ItacaFeCentreDecision::snapshot($plan['centre']);
+                }
             }
+        } catch (ItacaFeCentreCandidates $exception) {
+            $result->detalls[$key]['candidats'] = $exception->candidates;
+            $result->detalls[$key]['motiu'] = $exception->getMessage();
+            $result->addPending($exception->getMessage());
         } catch (RuntimeException $exception) {
             // Només els conflictes de domini són pendents; errors SQL es propaguen.
             if (get_class($exception) !== RuntimeException::class) {
                 throw $exception;
             }
+            $result->detalls[$key]['motiu'] = $exception->getMessage();
             $result->addPending($exception->getMessage());
         }
     }
 
     /** Construeix models nous en memòria o reutilitza fitxes locals sense modificar-les. */
-    private function relations(ItacaFePlacement $estada, Ciclo $cicle, string $idProfesor): array
+    private function relations(ItacaFePlacement $estada, Ciclo $cicle, string $idProfesor, string|ItacaFeCentreDecision|null $decision): array
     {
         if ($estada->cifFiscalEmpresa === null && preg_match('/^GVA\d+$/', $estada->companyDocument())) {
             throw new RuntimeException('Falta el CIF fiscal verificat de l’empresa amb identificador administratiu.');
@@ -182,41 +226,10 @@ final class ItacaFeImportService
             $empresa = new Empresa($estada->empresa + ['cif' => $estada->companyDocument()]);
         }
 
-        $centres = $empresa->exists ? Centro::where('idEmpresa', $empresa->id)->get() : collect();
-        $byCode = $estada->codiCentre === null ? collect() : $centres->filter(
-            fn (Centro $centre) => (string) $centre->itacaCode === $estada->codiCentre
-        );
-        if ($byCode->count() > 1) {
-            throw new RuntimeException('Codi ITACA de centre ambigu dins de l’empresa.');
-        }
-        $centre = $byCode->first();
-        if ($centre === null) {
-            $matches = $centres->filter(function (Centro $candidate) use ($estada): bool {
-                $name = $this->text((string) $candidate->nombre) === $this->text($estada->centreTreball);
-                $address = isset($estada->centre['direccion'])
-                    && $this->text((string) $candidate->direccion) === $this->text($estada->centre['direccion']);
-
-                return $name || $address;
-            });
-            if ($matches->count() > 1) {
-                throw new RuntimeException('Nom o adreça del centre coincidixen amb diversos centres de l’empresa.');
-            }
-            $centre = $matches->first();
-            if ($centre !== null && $centre->itacaCode !== null && $centre->itacaCode !== ''
-                && $estada->codiCentre !== null && $centre->itacaCode !== $estada->codiCentre) {
-                throw new RuntimeException('El centre local ja té un altre codi ITACA.');
-            }
-        }
-        if ($centre === null) {
-            $this->requireFields($estada->centre, ['direccion', 'localidad'], 'centre');
-            if ($estada->codiCentre === null) {
-                throw new RuntimeException('Falta el codi estable ITACA per donar d’alta el centre.');
-            }
-            $centre = new Centro($estada->centre + [
-                'nombre' => $estada->centreTreball, 'idEmpresa' => $empresa->id,
-                'itacaCode' => $estada->codiCentre,
-            ]);
-        }
+        $resolver = new ItacaFeCentreResolver();
+        [$centre, $criteri] = $decision instanceof ItacaFeCentreDecision
+            ? $resolver->confirmed($estada, $empresa, $decision)
+            : $resolver->resolve($estada, $empresa, $decision);
 
         $instructor = $this->byDocument(Instructor::class, 'dni', $estada->nifInstructor);
         if ($instructor === null) {
@@ -236,7 +249,44 @@ final class ItacaFeImportService
             'telefono' => $centre->telefono, 'email' => $centre->email,
         ]);
 
-        return compact('empresa', 'centre', 'instructor', 'colaboracio', 'estada', 'cicle');
+        return compact('empresa', 'centre', 'instructor', 'colaboracio', 'estada', 'cicle', 'criteri');
+    }
+
+    /** Afig destí, criteri i estat confirmable sense modificar el model local. */
+    private function describeDetail(array $plan, string $key, ItacaFeImportResult $result): void
+    {
+        $centre = $plan['centre'];
+        $placement = $plan['estada'];
+        $detail = &$result->detalls[$key];
+        $detail['estat'] = 'importable';
+        $detail['empresa'] = $plan['empresa']->nombre ?? $detail['empresa'];
+        $detail['centre'] = $centre->nombre;
+        $detail['id_centre'] = $centre->exists ? (string) $centre->id : null;
+        $detail['adreca'] = $centre->direccion ?? '';
+        $detail['localitat'] = $centre->localidad ?? '';
+        $detail['criteri'] = $plan['criteri'];
+        $detail['nom_anterior'] = $centre->exists && $centre->nombre !== $placement->centreTreball ? $centre->nombre : null;
+        $detail['decisio'] = new ItacaFeCentreDecision(
+            ItacaFeCentreDecision::snapshot($centre), $placement->companyDocument(),
+            $placement->centreTreball, $placement->codiCentre, $plan['criteri']
+        );
+    }
+
+    /** Mostra el destí real d'una estada existent, sense tornar a resoldre ni renomenar. */
+    private function describeExisting(string $key, ItacaFeImportResult $result): void
+    {
+        $detail = &$result->detalls[$key];
+        $detail['estat'] = 'existent';
+        $existing = DB::table('alumno_fcts')->join('fcts', 'fcts.id', '=', 'alumno_fcts.idFct')
+            ->join('colaboraciones', 'colaboraciones.id', '=', 'fcts.idColaboracion')
+            ->join('centros', 'centros.id', '=', 'colaboraciones.idCentro')
+            ->join('empresas', 'empresas.id', '=', 'centros.idEmpresa')
+            ->where('alumno_fcts.itacaImportKey', $key)
+            ->first(['centros.id', 'centros.nombre', 'empresas.nombre as empresa', 'empresas.cif']);
+        $detail['centre'] = $existing->nombre ?? 'Destí local no disponible';
+        $detail['id_centre'] = isset($existing) ? (string) $existing->id : null;
+        $detail['empresa'] = $existing->empresa ?? $detail['empresa'];
+        $detail['cif'] = $existing->cif ?? $detail['cif'];
     }
 
     /** Resol documents normalitzats i rebutja identitats locals duplicades. */

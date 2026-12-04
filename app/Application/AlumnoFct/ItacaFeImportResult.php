@@ -25,6 +25,10 @@ final class ItacaFeImportResult
     /** @var array<string, bool> Centres locals als quals es vincularà un codi ITACA. */
     public array $codisCentres = [];
 
+    /** @var array<string, array<string, mixed>> Pla per clau d'estada, només en memòria. */
+    public array $detalls = [];
+
+    /** Compta una estada omesa i conserva el motiu per al resum. */
     public function addPending(string $aviso): void
     {
         $this->pendents++;
