@@ -59,22 +59,23 @@
                         </button>
                     </div>
                 @endif
-                <div
-                    class="col-auto align-items-center gap-2 py-2 text-muted"
-                    wire:loading.flex
-                    wire:target="filtreData,netejarFiltreData"
-                    role="status"
-                    aria-live="polite"
-                >
-                    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-                    <span>{{ __('assumptes_particulars.carregant_peticions') }}</span>
-                </div>
             </div>
         </div>
     </div>
 
+    <div
+        class="justify-content-center align-items-center gap-2 py-5 text-muted"
+        wire:loading.flex
+        wire:target="filtreData,netejarFiltreData"
+        role="status"
+        aria-live="polite"
+    >
+        <span class="spinner-border" aria-hidden="true"></span>
+        <span>{{ __('assumptes_particulars.carregant_peticions') }}</span>
+    </div>
+
     @if ($grups === [])
-        <div class="alert alert-info" role="status">
+        <div class="alert alert-info" role="status" wire:loading.remove wire:target="filtreData,netejarFiltreData">
             @if ($filtreData !== '')
                 No hi ha peticions pendents per a la data seleccionada.
             @else
@@ -84,7 +85,7 @@
     @endif
 
     @foreach ($grups as $grup)
-        <section class="card mb-4" wire:key="assumptes-dia-{{ $grup['data'] }}">
+        <section class="card mb-4" wire:key="assumptes-dia-{{ $grup['data'] }}" wire:loading.remove wire:target="filtreData,netejarFiltreData">
             <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <h3 class="h5 mb-0">{{ $grup['data_formatada'] }}</h3>
                 <div>

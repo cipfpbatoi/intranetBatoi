@@ -19,7 +19,7 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 - El professor només gestiona peticions pròpies; Direcció o Administració les resol.
 - Direcció consulta les peticions pendents agrupades per data i pot filtrar-les per una data exacta.
 - En obrir el panell de Direcció es mostra per defecte el seté dia natural posterior a hui; es pot seleccionar una altra data o mostrar-les totes.
-- En canviar o netejar el filtre de data de Direcció, es mostra un indicador «Carregant peticions…» al costat del selector durant tota la petició.
+- En canviar o netejar el filtre de data de Direcció, s'oculten els blocs de resultats i el missatge de cap petició pendent, i es mostra un spinner amb «Carregant peticions…» en el seu lloc durant tota la petició; el selector continua visible.
 - Dins d'un dia, la prioritat és: menys dies autoritzats en el curs, menys sessions lectives afectades, sol·licitud més antiga i ID més baix.
 - El panell de Direcció mostra el contingent global i per torn, ocupat únicament per peticions autoritzades.
 - Els canvis sobrevinguts de calendari, torn, saldo o contingent es mostren com a avisos abans de resoldre.
@@ -117,7 +117,7 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 
 **When** se selecciona una altra data
 
-**Then** es mostra un spinner amb «Carregant peticions…» al costat del selector fins que acaba la petició.
+**Then** s'oculten els blocs de resultats i es mostra un spinner amb «Carregant peticions…» en el seu lloc fins que acaba la petició, mantenint el selector visible.
 
 ### Final de la càrrega sense peticions
 
@@ -133,7 +133,7 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 
 **When** es prem «Mostrar totes les dates»
 
-**Then** es mostra el mateix indicador fins que acaba la recàrrega; les altres accions del panell no activen este indicador.
+**Then** s'oculten els blocs de resultats o el missatge de cap petició pendent i es mostra el mateix indicador fins que acaba la recàrrega; en acabar apareixen els resultats actualitzats i les altres accions del panell no activen este indicador.
 
 ### ✅ La prioritat combina dies gaudits, hores i antiguitat
 
