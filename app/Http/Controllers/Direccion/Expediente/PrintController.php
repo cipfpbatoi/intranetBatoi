@@ -2,8 +2,10 @@
 
 namespace Intranet\Http\Controllers\Direccion\Expediente;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Intranet\Application\Expediente\ExpedienteService;
+use Intranet\Entities\Expediente;
 use Intranet\Http\Controllers\Controller;
 use Intranet\Http\Traits\Core\Imprimir;
 use Intranet\Services\General\GestorService;
@@ -11,7 +13,7 @@ use Intranet\Services\General\StateService;
 use Intranet\Services\UI\AppAlert as Alert;
 
 /**
- * Genera el PDF col·lectiu d'expedients autoritzats des de Direcció.
+ * Genera el PDF col·lectiu mantenint bloquejats els expedients autoritzats.
  */
 class PrintController extends Controller
 {
@@ -22,7 +24,24 @@ class PrintController extends Controller
      */
     public function __invoke(ExpedienteService $expedienteService)
     {
+        return DB::transaction(fn () => $this->imprimirAutoritzats($expedienteService));
+    }
+
+    /**
+     * Revalida i bloqueja el lot abans de generar el PDF i aplicar el canvi 2 -> 3.
+     */
+    private function imprimirAutoritzats(ExpedienteService $expedienteService)
+    {
         $expedientes = $expedienteService->readyToPrint();
+
+        if ($expedientes->isNotEmpty()) {
+            $expedientes = Expediente::query()
+                ->whereKey($expedientes->modelKeys())
+                ->where('estado', 2)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+        }
 
         if ($expedientes->count()) {
             foreach ($expedienteService->allTypes() as $tipo) {

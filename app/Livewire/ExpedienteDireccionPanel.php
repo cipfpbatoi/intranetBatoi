@@ -3,12 +3,12 @@
 namespace Intranet\Livewire;
 
 use Intranet\Entities\Expediente;
-use Intranet\Services\General\AutorizacionStateService;
+use Intranet\Services\School\ExpedienteWorkflowService;
 use Livewire\Component;
 use Livewire\WithPagination;
 
 /**
- * Panell Livewire d'expedients de Direcció.
+ * Panell de Direcció amb transicions d'expedients validades al servidor.
  */
 class ExpedienteDireccionPanel extends Component
 {
@@ -315,10 +315,8 @@ class ExpedienteDireccionPanel extends Component
     /**
      * Retorna el servei de transicions d'autorització.
      */
-    private function stateService(): AutorizacionStateService
+    private function stateService(): ExpedienteWorkflowService
     {
-        return app()->makeWith(AutorizacionStateService::class, [
-            'class' => Expediente::class,
-        ]);
+        return app(ExpedienteWorkflowService::class);
     }
 }

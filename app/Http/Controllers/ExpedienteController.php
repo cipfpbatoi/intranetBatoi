@@ -23,7 +23,7 @@ use Intranet\Services\UI\AppAlert as Alert;
 
 
 /**
- * Class ExpedienteController
+ * Gestió d'expedients amb rebuig dels reenviaments des d'estats ja tramitats.
  * @package Intranet\Http\Controllers
  */
 class ExpedienteController extends ModalController
@@ -102,7 +102,7 @@ class ExpedienteController extends ModalController
     {
         $this->authorize('update', $this->expedients()->findOrFail($id));
         if (!app(ExpedienteWorkflowService::class)->init($id)) {
-            throw new NotFoundDomainException('Expedient no trobat.', ['expediente_id' => $id]);
+            Alert::warning('Este expedient ja s’ha enviat o tramitat. No es pot reenviar.');
         }
 
         return back();

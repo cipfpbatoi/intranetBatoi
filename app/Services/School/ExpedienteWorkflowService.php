@@ -2,11 +2,13 @@
 
 namespace Intranet\Services\School;
 
+use Illuminate\Support\Facades\DB;
 use Intranet\Application\Expediente\ExpedienteService;
+use Intranet\Entities\Expediente;
 use Intranet\Services\General\StateService;
 
 /**
- * Fluxos de negoci d'estat per a expedients.
+ * Fluxos d'expedients amb validació de l'estat d'origen sota bloqueig de fila.
  */
 class ExpedienteWorkflowService
 {
@@ -33,11 +35,13 @@ class ExpedienteWorkflowService
      */
     public function authorizePending(): void
     {
-        StateService::makeAll($this->expedients()->pendingAuthorization(), 2);
+        foreach ($this->expedients()->pendingAuthorization() as $expediente) {
+            $this->accept($expediente->id);
+        }
     }
 
     /**
-     * Inicialitza un expedient.
+     * Inicialitza únicament un expedient no comunicat o rebutjat (estat 0).
      *
      * - Si és d'orientació, passa a estat 4.
      * - En cas contrari, passa a estat 1.
@@ -47,22 +51,73 @@ class ExpedienteWorkflowService
      */
     public function init(int|string $id): bool
     {
-        $expediente = $this->expedients()->find($id);
-        if (!$expediente) {
-            return false;
-        }
+        return DB::transaction(function () use ($id): bool {
+            $expediente = Expediente::query()->lockForUpdate()->find($id);
+            if (!$expediente || (int) $expediente->estado !== 0) {
+                return false;
+            }
 
-        $staSrv = new StateService($expediente);
+            $staSrv = new StateService($expediente);
+            if (($expediente->tipoExpediente->orientacion ?? 0) >= 1) {
+                $grupo = $expediente->Alumno?->Grupo?->first()?->nombre;
+                $mensaje = trim(($expediente->explicacion ?? '') . ($grupo ? ' .Grup ' . $grupo : ''));
 
-        if (($expediente->tipoExpediente->orientacion ?? 0) >= 1) {
-            $grupo = $expediente->Alumno?->Grupo?->first()?->nombre;
-            $mensaje = trim(($expediente->explicacion ?? '') . ($grupo ? ' .Grup ' . $grupo : ''));
-            $staSrv->putEstado(4, $mensaje);
-            return true;
-        }
+                return $staSrv->putEstado(4, $mensaje) !== false;
+            }
 
-        $staSrv->putEstado(1);
-        return true;
+            return $staSrv->putEstado(1) !== false;
+        });
+    }
+
+    /**
+     * Autoritza únicament expedients pendents (1 -> 2).
+     *
+     * @return array{initial:int,final:int}|false
+     */
+    public function accept(int|string $id): array|false
+    {
+        return $this->transition($id, 1, 2);
+    }
+
+    /**
+     * Desfà únicament una autorització vigent (2 -> 1).
+     *
+     * @return array{initial:int,final:int}|false
+     */
+    public function resign(int|string $id): array|false
+    {
+        return $this->transition($id, 2, 1);
+    }
+
+    /**
+     * Rebutja únicament expedients pendents (1 -> 0).
+     *
+     * @return array{initial:int,final:int}|false
+     */
+    public function refuse(int|string $id, ?string $mensaje = null): array|false
+    {
+        return $this->transition($id, 1, 0, $mensaje);
+    }
+
+    /**
+     * Comprova l'estat actual i aplica la transició en la mateixa transacció.
+     *
+     * @return array{initial:int,final:int}|false
+     */
+    private function transition(int|string $id, int $from, int $to, ?string $mensaje = null): array|false
+    {
+        return DB::transaction(function () use ($id, $from, $to, $mensaje): array|false {
+            $expediente = Expediente::query()->lockForUpdate()->find($id);
+            if (!$expediente || (int) $expediente->estado !== $from) {
+                return false;
+            }
+
+            if ((new StateService($expediente))->putEstado($to, $mensaje) === false) {
+                return false;
+            }
+
+            return ['initial' => $from, 'final' => $to];
+        });
     }
 
     /**

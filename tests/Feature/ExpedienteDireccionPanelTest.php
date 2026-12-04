@@ -6,12 +6,21 @@ namespace Tests\Feature;
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 use Intranet\Entities\Profesor;
+use Intranet\Entities\Expediente;
+use Intranet\Application\Expediente\ExpedienteService;
+use Intranet\Http\Controllers\Direccion\Expediente\PrintController;
 use Intranet\Livewire\ExpedienteDireccionPanel;
+use Intranet\Services\Document\PdfService;
+use Intranet\Services\School\ExpedienteWorkflowService;
 use Livewire\Livewire;
+use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
+/** Proves de transicions de Direcció, incloses pantalles desactualitzades. */
 class ExpedienteDireccionPanelTest extends TestCase
 {
     private string $sqlitePath;
@@ -35,6 +44,7 @@ class ExpedienteDireccionPanelTest extends TestCase
 
         $this->createSchema();
         $this->seedBaseData();
+        Notification::fake();
     }
 
     protected function tearDown(): void
@@ -119,6 +129,127 @@ class ExpedienteDireccionPanelTest extends TestCase
             ->assertSet('selectedExpediente.tipo', 'Conducta');
     }
 
+    /**
+     * El servidor valida l'estat encara que s'invoque un botó ocult o antic.
+     */
+    #[DataProvider('transicionsDireccio')]
+    public function test_accions_direccio_rebutgen_estats_incorrectes(string $action, int $from, int $to, int $estado): void
+    {
+        $component = Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ExpedienteDireccionPanel::class);
+
+        DB::table('expedientes')->where('id', 1)->update([
+            'estado' => $estado,
+            'idDocumento' => 88,
+            'fechasolucion' => '2026-03-01',
+        ]);
+        $before = DB::table('expedientes')->where('id', 1)->first();
+
+        if ($action === 'confirmarRebutjar') {
+            $component->call('obrirRebutjar', 1)->call($action);
+        } else {
+            $component->call($action, 1);
+        }
+
+        $after = DB::table('expedientes')->where('id', 1)->first();
+        if ($estado === $from) {
+            $component->assertSet('error', '');
+            $this->assertSame($to, (int) $after->estado);
+            $this->assertSame($before->idDocumento, $after->idDocumento);
+            $this->assertSame($before->fechasolucion, $after->fechasolucion);
+        } else {
+            $this->assertNotSame('', $component->get('error'));
+            $component->assertSet('message', '');
+            $this->assertEquals($before, $after);
+            Notification::assertNothingSent();
+        }
+    }
+
+    /** Matriu de transicions autoritzades i rebutjades per a cada estat. */
+    public static function transicionsDireccio(): array
+    {
+        $cases = [];
+        foreach (['acceptar' => [1, 2], 'desautoritzar' => [2, 1], 'confirmarRebutjar' => [1, 0]] as $action => [$from, $to]) {
+            foreach (range(0, 5) as $estado) {
+                $cases["$action des de $estado"] = [$action, $from, $to, $estado];
+            }
+        }
+
+        return $cases;
+    }
+
+    /** Repetir un clic no incrementa l'estat ni desfà dos vegades l'autorització. */
+    public function test_peticions_repetides_no_modifiquen_un_estat_ja_actualitzat(): void
+    {
+        $component = Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ExpedienteDireccionPanel::class);
+
+        $component->call('acceptar', 1)->call('acceptar', 1);
+        $this->assertNotSame('', $component->get('error'));
+        $this->assertSame(2, (int) DB::table('expedientes')->where('id', 1)->value('estado'));
+
+        $component->call('desautoritzar', 1)->call('desautoritzar', 1);
+        $this->assertNotSame('', $component->get('error'));
+        $this->assertSame(1, (int) DB::table('expedientes')->where('id', 1)->value('estado'));
+    }
+
+    /** Una selecció antiga del lot no pot tornar a autoritzar un expedient resolt. */
+    public function test_autoritzacio_en_lot_revalida_cada_expedient(): void
+    {
+        $stale = Expediente::where('id', 1)->get();
+        DB::table('expedientes')->where('id', 1)->update(['estado' => 3]);
+        $service = Mockery::mock(ExpedienteService::class);
+        $service->shouldReceive('pendingAuthorization')->once()->andReturn($stale);
+
+        (new ExpedienteWorkflowService($service))->authorizePending();
+
+        $this->assertSame(3, (int) DB::table('expedientes')->where('id', 1)->value('estado'));
+    }
+
+    /** La impressió descarta un lot obsolet sense generar documents ni reobrir-lo. */
+    public function test_impressio_descarta_expedients_que_ja_no_estan_autoritzats(): void
+    {
+        $stale = Expediente::where('id', 2)->get();
+        DB::table('expedientes')->where('id', 2)->update(['estado' => 3]);
+        $before = DB::table('expedientes')->where('id', 2)->first();
+        $service = Mockery::mock(ExpedienteService::class);
+        $service->shouldReceive('readyToPrint')->once()->andReturn($stale);
+        $service->shouldNotReceive('allTypes');
+
+        $response = (new PrintController())($service);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertEquals($before, DB::table('expedientes')->where('id', 2)->first());
+    }
+
+    /** El lot es torna a llegir dins d'una transacció abans de generar el PDF. */
+    public function test_impressio_nomes_genera_pdf_amb_els_que_continuen_en_estat_dos(): void
+    {
+        $service = Mockery::mock(ExpedienteService::class);
+        $service->shouldReceive('readyToPrint')->once()->andReturn(Expediente::all());
+        $service->shouldReceive('allTypes')->once()->andReturn(\Intranet\Entities\TipoExpediente::all());
+        $pdf = Mockery::mock(PdfService::class);
+        $pdf->shouldReceive('hazPdf')->once()->withArgs(function ($view, $todos): bool {
+            $this->assertGreaterThan(0, DB::transactionLevel());
+            $this->assertSame([2], $todos->modelKeys());
+            $this->assertSame(2, (int) $todos->first()->estado);
+
+            return true;
+        })->andThrow(new \RuntimeException('PDF de prova interromput'));
+        $this->app->instance(PdfService::class, $pdf);
+        $before = DB::table('expedientes')->orderBy('id')->get();
+
+        try {
+            (new PrintController())($service);
+            $this->fail('S’esperava l’error simulat del PDF.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('PDF de prova interromput', $exception->getMessage());
+        }
+
+        $this->assertEquals($before, DB::table('expedientes')->orderBy('id')->get());
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
     private function direccionUser(): Profesor
     {
         return Profesor::on('sqlite')->findOrFail('DIR001');
@@ -170,6 +301,7 @@ class ExpedienteDireccionPanelTest extends TestCase
             $table->text('explicacion')->nullable();
             $table->date('fecha')->nullable();
             $table->date('fechatramite')->nullable();
+            $table->date('fechasolucion')->nullable();
             $table->unsignedBigInteger('idDocumento')->nullable();
             $table->tinyInteger('estado')->default(0);
         });
