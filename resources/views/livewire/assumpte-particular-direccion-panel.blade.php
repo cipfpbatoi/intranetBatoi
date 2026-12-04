@@ -59,6 +59,16 @@
                         </button>
                     </div>
                 @endif
+                <div
+                    class="col-auto align-items-center gap-2 py-2 text-muted"
+                    wire:loading.flex
+                    wire:target="filtreData,netejarFiltreData"
+                    role="status"
+                    aria-live="polite"
+                >
+                    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    <span>{{ __('assumptes_particulars.carregant_peticions') }}</span>
+                </div>
             </div>
         </div>
     </div>

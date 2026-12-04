@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'carregant_peticions' => 'Carregant peticions…',
     'creada' => 'La sol·licitud s’ha registrat i queda pendent de resolució.',
     'cancel_lada' => 'La sol·licitud s’ha cancel·lat correctament.',
     'autoritzacio_extraordinaria' => [

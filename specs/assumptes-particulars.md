@@ -19,6 +19,7 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 - El professor només gestiona peticions pròpies; Direcció o Administració les resol.
 - Direcció consulta les peticions pendents agrupades per data i pot filtrar-les per una data exacta.
 - En obrir el panell de Direcció es mostra per defecte el seté dia natural posterior a hui; es pot seleccionar una altra data o mostrar-les totes.
+- En canviar o netejar el filtre de data de Direcció, es mostra un indicador «Carregant peticions…» al costat del selector durant tota la petició.
 - Dins d'un dia, la prioritat és: menys dies autoritzats en el curs, menys sessions lectives afectades, sol·licitud més antiga i ID més baix.
 - El panell de Direcció mostra el contingent global i per torn, ocupat únicament per peticions autoritzades.
 - Els canvis sobrevinguts de calendari, torn, saldo o contingent es mostren com a avisos abans de resoldre.
@@ -109,6 +110,30 @@ Especificació del bounded context que gestiona els permisos retribuïts per ass
 **When** Direcció obri el panell o selecciona una data
 
 **Then** veu per defecte el seté dia natural posterior a hui i pot triar una altra data o mostrar-les totes agrupades cronològicament.
+
+### Indicador durant el canvi de data
+
+**Given** el panell de Direcció obert
+
+**When** se selecciona una altra data
+
+**Then** es mostra un spinner amb «Carregant peticions…» al costat del selector fins que acaba la petició.
+
+### Final de la càrrega sense peticions
+
+**Given** una consulta de data en curs amb l'indicador visible
+
+**When** acaba la consulta sense peticions pendents
+
+**Then** desapareix l'indicador i es mostra el missatge habitual de cap petició pendent per a la data seleccionada.
+
+### Indicador en mostrar totes les dates
+
+**Given** el panell de Direcció filtrat per una data
+
+**When** es prem «Mostrar totes les dates»
+
+**Then** es mostra el mateix indicador fins que acaba la recàrrega; les altres accions del panell no activen este indicador.
 
 ### ✅ La prioritat combina dies gaudits, hores i antiguitat
 
