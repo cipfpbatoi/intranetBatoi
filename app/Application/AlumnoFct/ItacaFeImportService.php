@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Intranet\Application\AlumnoFct;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Intranet\Application\Empresa\SaoCompanyDataUpdater;
+use RuntimeException;
 use Intranet\Entities\Alumno;
 use Intranet\Entities\AlumnoFct;
 use Intranet\Entities\Centro;
@@ -17,8 +20,8 @@ use Intranet\Entities\Instructor;
 /**
  * Importa estades FE ja llegides d'ITACA sense modificar el flux SAO llegat.
  *
- * ITACA no aporta les dades obligatòries per donar d'alta empreses o
- * instructors nous; per això només relaciona fitxes locals ja completes.
+ * Resol les fitxes locals i dona d'alta les absents quan l'origen aporta
+ * les dades necessàries. La comprovació usa el mateix pla sense guardar-lo.
  */
 final class ItacaFeImportService
 {
@@ -27,35 +30,63 @@ final class ItacaFeImportService
      */
     public function import(ItacaFctImportRecord $record, string $idProfesor): ItacaFeImportResult
     {
+        return $this->process($record, $idProfesor, false);
+    }
+
+    /** Comprova les mateixes relacions que la importació, sense escriptures. */
+    public function preview(ItacaFctImportRecord $record): ItacaFeImportResult
+    {
+        return $this->process($record, '', true);
+    }
+
+    /** Resol les dependències locals abans de decidir si es persistix. */
+    private function process(ItacaFctImportRecord $record, string $idProfesor, bool $preview): ItacaFeImportResult
+    {
         $result = new ItacaFeImportResult();
         $alumne = Alumno::find($record->nia);
-        $cicle = Ciclo::query()->where('ciclo', $record->cicle)->first();
+        $cicles = Ciclo::query()
+            ->where(function ($query) use ($record): void {
+                $query->where('ciclo', $record->cicle)
+                    ->orWhere('cliteral', $record->cicle)
+                    ->orWhere('vliteral', $record->cicle);
+            })
+            ->limit(2)
+            ->get();
+        $cicle = $cicles->count() === 1 ? $cicles->first() : null;
 
         if ($alumne === null) {
-            $result->addPending("No s'ha trobat l'alumnat amb NIA {$record->nia}.");
+            foreach ($record->estades as $estada) {
+                $result->addPending("No s'ha trobat l'alumnat amb NIA {$record->nia}.");
+            }
 
             return $result;
         }
         if ($cicle === null) {
-            $result->addPending("No s'ha trobat el cicle d'ITACA {$record->cicle}.");
+            foreach ($record->estades as $estada) {
+                $result->addPending($cicles->isEmpty()
+                    ? "No s'ha trobat el cicle d'ITACA {$record->cicle} per codi ni descripció en castellà o valencià."
+                    : "El cicle d'ITACA {$record->cicle} coincidix amb diversos cicles locals; cal revisar-lo.");
+            }
 
             return $result;
         }
 
         foreach ($record->estades as $estada) {
-            $this->importPlacement($record, $estada, $alumne, $cicle, $idProfesor, $result);
+            $this->importPlacement($record, $estada, $alumne, $cicle, $idProfesor, $result, $preview);
         }
 
         return $result;
     }
 
+    /** Classifica una estada i només la guarda fora del mode de comprovació. */
     private function importPlacement(
         ItacaFctImportRecord $record,
         ItacaFePlacement $estada,
         Alumno $alumne,
         Ciclo $cicle,
         string $idProfesor,
-        ItacaFeImportResult $result
+        ItacaFeImportResult $result,
+        bool $preview
     ): void {
         $key = $record->identityKey($estada);
         if (AlumnoFct::query()->where('itacaImportKey', $key)->exists()) {
@@ -64,59 +95,198 @@ final class ItacaFeImportService
             return;
         }
 
-        $empresa = Empresa::query()->where('cif', $estada->cifEmpresa)->first();
-        if ($empresa === null) {
-            $result->addPending("No existeix l'empresa amb CIF {$estada->cifEmpresa}; cal completar-la abans d'importar l'estada.");
-
-            return;
-        }
-        $centre = Centro::query()
-            ->where('idEmpresa', $empresa->id)
-            ->where('nombre', $estada->centreTreball)
-            ->first();
-        if ($centre === null) {
-            $result->addPending("No existeix el centre de treball {$estada->centreTreball} per a l'empresa {$estada->cifEmpresa}.");
-
-            return;
-        }
-        $instructor = Instructor::find($estada->nifInstructor);
-        if ($instructor === null) {
-            $result->addPending("No existeix l'instructor amb NIF {$estada->nifInstructor}; cal completar-lo abans d'importar l'estada.");
-
-            return;
-        }
-        $colaboracio = Colaboracion::query()
-            ->where('idCentro', $centre->id)
-            ->where('idCiclo', $cicle->id)
-            ->first();
-        if ($colaboracio === null) {
-            $result->addPending("No hi ha col·laboració del centre {$estada->centreTreball} amb el cicle {$record->cicle}.");
-
-            return;
-        }
-
-        DB::transaction(function () use ($record, $estada, $alumne, $idProfesor, $key, $colaboracio, $instructor, $result): void {
-            if (AlumnoFct::query()->where('itacaImportKey', $key)->exists()) {
-                $result->existents++;
+        try {
+            if ($preview) {
+                $plan = $this->relations($estada, $cicle, $idProfesor);
+                $this->describePlan($plan, $result);
+                $result->importables++;
 
                 return;
             }
-            $fct = Fct::create([
-                'idColaboracion' => $colaboracio->id,
-                'idInstructor' => $instructor->dni,
-                'asociacion' => 4,
+
+            $plan = DB::transaction(function () use ($record, $estada, $alumne, $cicle, $idProfesor, $key): ?array {
+                if (AlumnoFct::query()->where('itacaImportKey', $key)->exists()) {
+                    return null;
+                }
+                $plan = $this->relations($estada, $cicle, $idProfesor);
+                $empresa = $plan['empresa'];
+                $centre = $plan['centre'];
+                $instructor = $plan['instructor'];
+                $colaboracio = $plan['colaboracio'];
+                $updater = new SaoCompanyDataUpdater();
+
+                if (!$empresa->exists) {
+                    $empresa->creador = $idProfesor;
+                    $empresa->save();
+                } else {
+                    $updater->fillMissingEmpresa($empresa, $estada->empresa, true);
+                    if ($empresa->isDirty()) {
+                        $empresa->save();
+                    }
+                }
+                $centre->idEmpresa = $empresa->id;
+                $centre->itacaCode = $estada->codiCentre ?? $centre->itacaCode;
+                $updater->fillMissingCentro($centre, $estada->centre, true);
+                if (!$centre->exists || $centre->isDirty()) {
+                    $centre->save();
+                }
+                if (!$instructor->exists) {
+                    $instructor->save();
+                }
+                if (!$colaboracio->exists) {
+                    $colaboracio->idCentro = $centre->id;
+                    $colaboracio->save();
+                }
+                $fct = Fct::create([
+                    'idColaboracion' => $colaboracio->id,
+                    'idInstructor' => $instructor->dni,
+                    'asociacion' => 4,
+                ]);
+                AlumnoFct::query()->create([
+                    'idFct' => $fct->id,
+                    'idAlumno' => $alumne->nia,
+                    'idProfesor' => $idProfesor,
+                    'desde' => $estada->dataInici,
+                    'hasta' => $estada->dataFi,
+                    'horas' => $estada->hores,
+                    'autorizacion' => $record->autoritzacio,
+                    'itacaImportKey' => $key,
+                ]);
+
+                return $plan;
+            });
+            if ($plan === null) {
+                $result->existents++;
+            } else {
+                $this->describePlan($plan, $result);
+                $result->creades++;
+            }
+        } catch (RuntimeException $exception) {
+            // Només els conflictes de domini són pendents; errors SQL es propaguen.
+            if (get_class($exception) !== RuntimeException::class) {
+                throw $exception;
+            }
+            $result->addPending($exception->getMessage());
+        }
+    }
+
+    /** Construeix models nous en memòria o reutilitza fitxes locals sense modificar-les. */
+    private function relations(ItacaFePlacement $estada, Ciclo $cicle, string $idProfesor): array
+    {
+        if ($estada->cifFiscalEmpresa === null && preg_match('/^GVA\d+$/', $estada->companyDocument())) {
+            throw new RuntimeException('Falta el CIF fiscal verificat de l’empresa amb identificador administratiu.');
+        }
+        $empresa = $this->byDocument(Empresa::class, 'cif', $estada->companyDocument());
+        if ($empresa === null) {
+            $this->requireFields($estada->empresa, ['nombre', 'direccion', 'localidad', 'telefono'], 'empresa');
+            $empresa = new Empresa($estada->empresa + ['cif' => $estada->companyDocument()]);
+        }
+
+        $centres = $empresa->exists ? Centro::where('idEmpresa', $empresa->id)->get() : collect();
+        $byCode = $estada->codiCentre === null ? collect() : $centres->filter(
+            fn (Centro $centre) => (string) $centre->itacaCode === $estada->codiCentre
+        );
+        if ($byCode->count() > 1) {
+            throw new RuntimeException('Codi ITACA de centre ambigu dins de l’empresa.');
+        }
+        $centre = $byCode->first();
+        if ($centre === null) {
+            $matches = $centres->filter(function (Centro $candidate) use ($estada): bool {
+                $name = $this->text((string) $candidate->nombre) === $this->text($estada->centreTreball);
+                $address = isset($estada->centre['direccion'])
+                    && $this->text((string) $candidate->direccion) === $this->text($estada->centre['direccion']);
+
+                return $name || $address;
+            });
+            if ($matches->count() > 1) {
+                throw new RuntimeException('Nom o adreça del centre coincidixen amb diversos centres de l’empresa.');
+            }
+            $centre = $matches->first();
+            if ($centre !== null && $centre->itacaCode !== null && $centre->itacaCode !== ''
+                && $estada->codiCentre !== null && $centre->itacaCode !== $estada->codiCentre) {
+                throw new RuntimeException('El centre local ja té un altre codi ITACA.');
+            }
+        }
+        if ($centre === null) {
+            $this->requireFields($estada->centre, ['direccion', 'localidad'], 'centre');
+            if ($estada->codiCentre === null) {
+                throw new RuntimeException('Falta el codi estable ITACA per donar d’alta el centre.');
+            }
+            $centre = new Centro($estada->centre + [
+                'nombre' => $estada->centreTreball, 'idEmpresa' => $empresa->id,
+                'itacaCode' => $estada->codiCentre,
             ]);
-            AlumnoFct::query()->create([
-                'idFct' => $fct->id,
-                'idAlumno' => $alumne->nia,
-                'idProfesor' => $idProfesor,
-                'desde' => $record->dataInici,
-                'hasta' => $record->dataFi,
-                'horas' => $record->horesPrevistes,
-                'autorizacion' => $record->autoritzacio,
-                'itacaImportKey' => $key,
+        }
+
+        $instructor = $this->byDocument(Instructor::class, 'dni', $estada->nifInstructor);
+        if ($instructor === null) {
+            $this->requireFields($estada->instructor, ['name', 'surnames', 'email'], 'instructor');
+            if (!filter_var($estada->instructor['email'], FILTER_VALIDATE_EMAIL)) {
+                throw new RuntimeException('El correu de l’instructor d’ITACA no és vàlid.');
+            }
+            $instructor = new Instructor($estada->instructor + [
+                'dni' => ItacaFePlacement::document($estada->nifInstructor), 'departamento' => $cicle->ciclo,
             ]);
-            $result->creades++;
-        });
+        }
+        $colaboracio = $centre->exists
+            ? Colaboracion::where('idCentro', $centre->id)->where('idCiclo', $cicle->id)->first()
+            : null;
+        $colaboracio ??= new Colaboracion([
+            'idCentro' => $centre->id, 'idCiclo' => $cicle->id, 'tutor' => $idProfesor,
+            'telefono' => $centre->telefono, 'email' => $centre->email,
+        ]);
+
+        return compact('empresa', 'centre', 'instructor', 'colaboracio', 'estada', 'cicle');
+    }
+
+    /** Resol documents normalitzats i rebutja identitats locals duplicades. */
+    private function byDocument(string $model, string $field, string $document): mixed
+    {
+        $normalized = ItacaFePlacement::document($document);
+        $matches = $model::query()->get()->filter(
+            fn ($entity) => ItacaFePlacement::document((string) $entity->{$field}) === $normalized
+        );
+        if ($matches->count() > 1) {
+            throw new RuntimeException('Identificador fiscal ambigu en les fitxes locals.');
+        }
+
+        return $matches->first();
+    }
+
+    /** Comprova les dades mínimes abans de proposar una alta, sense inventar valors. */
+    private function requireFields(array $data, array $fields, string $entity): void
+    {
+        foreach ($fields as $field) {
+            if (!isset($data[$field]) || trim((string) $data[$field]) === '') {
+                throw new RuntimeException("Falten dades per donar d’alta {$entity}: {$field}.");
+            }
+        }
+    }
+
+    /** Normalitza només per comparar noms i adreces, conservant els valors originals. */
+    private function text(string $value): string
+    {
+        return Str::lower(Str::ascii(preg_replace('/\s+/u', ' ', trim($value)) ?? $value));
+    }
+
+    /** Anota fitxes úniques previstes o reutilitzades sense publicar-ne les dades. */
+    private function describePlan(array $plan, ItacaFeImportResult $result): void
+    {
+        $estada = $plan['estada'];
+        $companyKey = $estada->companyDocument();
+        $centreKey = $companyKey.'|'.($estada->codiCentre ?? $this->text($estada->centreTreball));
+        foreach (['empresa' => $companyKey, 'centre' => $centreKey,
+            'instructor' => ItacaFePlacement::document($estada->nifInstructor),
+            'colaboracio' => $centreKey.'|'.$plan['cicle']->id] as $type => $key) {
+            if ($plan[$type]->wasRecentlyCreated || !$plan[$type]->exists) {
+                $result->altes[$type][$key] = true;
+            } else {
+                $result->reutilitzacions[$type][$key] = true;
+            }
+        }
+        if ($plan['centre']->exists && !$plan['centre']->wasRecentlyCreated
+            && blank($plan['centre']->itacaCode) && $estada->codiCentre !== null) {
+            $result->codisCentres[$centreKey] = true;
+        }
     }
 }

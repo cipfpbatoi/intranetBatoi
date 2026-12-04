@@ -44,7 +44,7 @@ final class ItacaFctImportRecord
             self::normalizeDate($source, 'data_inici'),
             self::normalizeDate($source, 'data_fi'),
             self::requiredText($source, 'tipus'),
-            self::normalizeAuthorization($source),
+            self::requiresAuthorization($source),
             self::normalizeHours($source, 'hores_previstes'),
             self::optionalText($source, 'confirmacio'),
             self::optionalHours($source, 'hores_realitzades'),
@@ -66,11 +66,21 @@ final class ItacaFctImportRecord
             self::keyText($estada->cifEmpresa),
             self::keyText($estada->centreTreball),
             self::keyText($estada->nifInstructor),
-            $this->dataInici,
-            $this->dataFi,
+            $estada->dataInici,
+            $estada->dataFi,
             self::keyText($this->tipus),
-            (string) $this->horesPrevistes,
+            (string) $estada->hores,
         ]));
+    }
+
+    /** Incorpora fitxes ampliades mantenint les dades de la FE ja normalitzades. */
+    public function withPlacements(array $estades): self
+    {
+        return new self(
+            $this->nia, $this->cicle, $this->dataInici, $this->dataFi, $this->tipus,
+            $this->autoritzacio, $this->horesPrevistes, $this->confirmacio,
+            $this->horesRealitzades, $estades,
+        );
     }
 
     /** @param array<string, mixed> $source */
@@ -106,20 +116,17 @@ final class ItacaFctImportRecord
         throw new InvalidArgumentException("La data d'ITACA no és vàlida: $field.");
     }
 
-    /** @param array<string, mixed> $source */
-    private static function normalizeAuthorization(array $source): bool
+    /** Indica si cal autorització, no si està aprovada en ITACA. */
+    private static function requiresAuthorization(array $source): bool
     {
-        return match (mb_strtolower(self::requiredText($source, 'autoritzacio'), 'UTF-8')) {
-            'sí', 'si', 'true', '1' => true,
-            'no', 'false', '0' => false,
-            default => throw new InvalidArgumentException("L'autorització d'ITACA no és vàlida."),
-        };
+        return mb_strtolower(self::requiredText($source, 'autoritzacio'), 'UTF-8') !== 'no requerida';
     }
 
     /** @param array<string, mixed> $source */
     private static function normalizeHours(array $source, string $field): int
     {
         $value = self::requiredText($source, $field);
+        $value = preg_replace('/[.]0+$/', '', $value) ?? $value;
         if (!ctype_digit($value) || (int) $value <= 0) {
             throw new InvalidArgumentException("Les hores d'ITACA no són vàlides: $field.");
         }

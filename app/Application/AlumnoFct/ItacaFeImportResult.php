@@ -11,8 +11,19 @@ final class ItacaFeImportResult
     private array $avisos = [];
 
     public int $creades = 0;
+    /** Estades amb relacions resoltes, encara sense persistir. */
+    public int $importables = 0;
     public int $existents = 0;
     public int $pendents = 0;
+
+    /** @var array<string, array<string, bool>> Identitats úniques dins del resultat. */
+    public array $altes = [];
+
+    /** @var array<string, array<string, bool>> Fitxes locals que es reutilitzaran. */
+    public array $reutilitzacions = [];
+
+    /** @var array<string, bool> Centres locals als quals es vincularà un codi ITACA. */
+    public array $codisCentres = [];
 
     public function addPending(string $aviso): void
     {

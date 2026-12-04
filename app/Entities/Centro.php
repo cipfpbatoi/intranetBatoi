@@ -26,6 +26,7 @@ class Centro extends Model
         'idioma',
         'codiPostal',
         'idSao',
+        'itacaCode',
         'latitud',
         'longitud'];
     protected $rules = [
