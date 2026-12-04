@@ -27,11 +27,11 @@
                 </a>
             @endif
 
-            <form method="POST" action="{{ route('actividad.direccion.itaca.pdf') }}" target="_blank" class="ms-auto">
+            <form method="POST" action="{{ route('actividad.direccion.itaca.pdf') }}" target="_blank" class="ms-auto" style="margin-left: auto;">
                 @csrf
                 <button
                     type="submit"
-                    class="btn btn-primary {{ $pendingItacaCount > 0 ? 'js-bulk-reload' : '' }}"
+                    class="btn btn-warning {{ $pendingItacaCount > 0 ? 'js-bulk-reload' : '' }}"
                     data-bulk-action="print"
                     @disabled($pendingItacaCount === 0)
                 >
