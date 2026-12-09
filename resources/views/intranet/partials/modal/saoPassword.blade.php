@@ -2,12 +2,13 @@
 <x-modal name="password" title='Password SAO' action="/externalAuth"
          message='Selecciona'>
     <label class="control-label" for="accion">Operació a realitzar:</label>
-    <select class="form-control" name="accion" id="accion">
+    <select class="form-control" name="accion" id="accion" data-itaca-url="{{ route('itaca.import.open') }}">
         @foreach (config('auxiliares.sao') as $key => $value)
             <option value="{{ $key }}">{{ $value }}</option>
         @endforeach
     </select>
     <br/>
+    <div id="sao-password-fields">
     <label class="control-label" for="sao-password">Introduir Password SAO:</label>
     <input type="password" id="sao-password" name="password" class="form-control"/>
     @if(file_exists(storage_path('app/zip/'.authUser()->fileName.'.tmp')))
@@ -18,6 +19,8 @@
             <input type="password" id="sao-cert" name="cert" class="form-control"/>
         </div>
     @endif
+    </div>
+    <p id="itaca-import-help" class="text-muted">{{ __('itaca.login_help', [], 'ca') }}</p>
     <x-ui.errors />
 
 </x-modal>

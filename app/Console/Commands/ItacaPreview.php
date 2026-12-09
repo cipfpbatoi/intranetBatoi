@@ -28,17 +28,27 @@ class ItacaPreview extends Command
         $this->info('Completa l’accés en '.config('itaca.vnc_url'));
         $preview = null;
         $readerStage = null;
-        $result = $sessions->diagnose($dni, $password, function (): void {
-            $this->info('Esperant l’autenticació en Firefox.');
-        }, $manual, 0, function (RemoteWebDriver $driver) use ($dni, $surname, &$preview, &$readerStage): void {
-            $this->info('Llegint les formacions. No es guardarà cap registre.');
-            $reader = new ItacaFeReader($driver);
-            try {
-                $preview = $reader->read($dni, $surname);
-            } finally {
-                $readerStage = $reader->stage();
-            }
-        });
+        $browserLock = \Illuminate\Support\Facades\Cache::store(config('itaca.lock_store'))
+            ->lock(\Intranet\Application\AlumnoFct\ItacaFeWebImportService::BROWSER_LOCK, 3600);
+        if (!$browserLock->get()) {
+            $this->error('El navegador ITACA està ocupat. Torna-ho a provar més tard.');
+            return self::FAILURE;
+        }
+        try {
+            $result = $sessions->diagnose($dni, $password, function (): void {
+                $this->info('Esperant l’autenticació en Firefox.');
+            }, $manual, 0, function (RemoteWebDriver $driver) use ($dni, $surname, &$preview, &$readerStage): void {
+                $this->info('Llegint les formacions. No es guardarà cap registre.');
+                $reader = new ItacaFeReader($driver);
+                try {
+                    $preview = $reader->read($dni, $surname);
+                } finally {
+                    $readerStage = $reader->stage();
+                }
+            });
+        } finally {
+            $browserLock->release();
+        }
         if ($result['status'] !== 'ok' || $preview === null) {
             $this->error('No s’ha completat la lectura: '.($result['code'] ?? 'reading_failed'));
             if ($readerStage !== null) {

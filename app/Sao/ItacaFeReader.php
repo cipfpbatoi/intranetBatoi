@@ -34,9 +34,10 @@ class ItacaFeReader
     /**
      * Llig candidats i valida el NIF del tutor abans d'acceptar-los.
      *
-     * @return array{records: list<ItacaFctImportRecord>, warnings: list<string>}
+     * @param callable(string): ?string|null $resolveCycle Resol o omet abans de llegir detalls.
+     * @return array{records: list<ItacaFctImportRecord>, warnings: list<string>, omitted?: int}
      */
-    public function read(string $dni, string $surname): array
+    public function read(string $dni, string $surname, ?callable $resolveCycle = null): array
     {
         if (trim($dni) === '' || trim($surname) === '') {
             throw new RuntimeException('Cal identificar el professor autenticat.');
@@ -54,7 +55,8 @@ class ItacaFeReader
         $filter->sendKeys($surname)->sendKeys(WebDriverKeys::TAB);
         $this->clickText('button', 'Buscar');
         $this->stage = 'reading_candidates';
-        $records = $warnings = $seenPages = [];
+        $records = $warnings = $seenPages = $cycles = [];
+        $omitted = 0;
         for ($page = 0; $page < 1000; $page++) {
             $grid = $this->grid('Tutor/a');
             $rows = $grid->findElements(WebDriverBy::cssSelector('.z-listitem'));
@@ -73,6 +75,19 @@ class ItacaFeReader
                         'data_fi' => $cells[6]->getText(), 'tipus' => $cells[7]->getText(),
                         'autoritzacio' => $cells[8]->getText(), 'hores_previstes' => $cells[11]->getText(),
                     ];
+                    $cycleId = null;
+                    if ($resolveCycle !== null) {
+                        $this->stage = 'cycle_resolution';
+                        $cycleKey = \Intranet\Application\AlumnoFct\ItacaFeCycleResolver::key($source['cicle']);
+                        if (!array_key_exists($cycleKey, $cycles)) {
+                            $cycles[$cycleKey] = $resolveCycle($source['cicle']);
+                        }
+                        $cycleId = $cycles[$cycleKey];
+                        if ($cycleId === null) {
+                            $omitted++;
+                            continue;
+                        }
+                    }
                     $this->stage = 'formation_detail';
                     $this->detail($row);
                     try {
@@ -85,12 +100,16 @@ class ItacaFeReader
                         $this->stage = 'placements';
                         $source['estades'] = $this->placements();
                         $this->stage = 'record_validation';
-                        $records[] = ItacaFctImportRecord::fromItaca($source);
+                        $record = ItacaFctImportRecord::fromItaca($source);
+                        $records[] = $cycleId === null ? $record : $record->withLocalCycle($cycleId);
                     } finally {
                         $this->visible('button[title="Vuelve a la pantalla anterior"]')->click();
                         $this->idle();
                     }
                 } catch (Throwable $exception) {
+                    if ($this->stage === 'cycle_resolution') {
+                        throw $exception;
+                    }
                     $warnings[] = 'Lectura interrompuda en el pas '.$this->stage.'. No s’ha persistit cap dada.';
                     if ($this->stage === 'record_validation' && $exception instanceof InvalidArgumentException) {
                         // El contracte retorna missatges de camps, mai valors del registre.
@@ -102,11 +121,11 @@ class ItacaFeReader
             $this->stage = 'pagination';
             $controls = $this->pagingControls($this->grid('Tutor/a'));
             if ($controls === null) {
-                return $this->withCompanyDetails($records);
+                return $this->withCompanyDetails($records) + ['omitted' => $omitted];
             }
             [$next, $input] = $controls;
             if ($count === 0 || $next->getAttribute('disabled') !== null || $next->getAttribute('aria-disabled') === 'true') {
-                return $this->withCompanyDetails($records);
+                return $this->withCompanyDetails($records) + ['omitted' => $omitted];
             }
             $oldPage = $input->getAttribute('value');
             $next->click();

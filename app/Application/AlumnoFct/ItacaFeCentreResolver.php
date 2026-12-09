@@ -118,7 +118,7 @@ final class ItacaFeCentreResolver
                 $incompatible = true;
                 continue;
             }
-            $result[] = ['id' => (string) $centre->id, 'nom' => $centre->nombre,
+            $result[] = ['id' => (string) $centre->id, 'nom' => $centre->nombre, 'codi' => $centre->itacaCode,
                 'adreca' => $centre->direccion, 'localitat' => $centre->localidad,
                 'motiu' => 'Instructor vinculat al centre'];
         }

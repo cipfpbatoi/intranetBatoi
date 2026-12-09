@@ -152,3 +152,63 @@ inicials dels DNI de huit dígits i els NIE.
   i estat abans de guardar, i les decisions contradictòries de tot el lot es
   deixen pendents. Cancel·lar no renomena ni crea centres. Les estades ja
   importades no tenen efectes addicionals.
+
+## Equivalències de cicles abans dels detalls
+
+- `itaca:import --manual` comprova l'esquema d'`itaca_cycle_mappings` abans d'obrir la sessió. Cal aplicar la migració `2026_12_09_120000_create_itaca_cycle_mappings_table`.
+- Quan apareix un cicle al llistat, es resol abans d'obrir els detalls. Si no hi ha coincidència única, la consola permet triar un cicle local amb ID, codi, descripcions i normativa, ometre'l o cancel·lar.
+- Cada denominació es pregunta una vegada per lectura. Les formacions omeses no carreguen estades ni empreses i es compten separadament.
+- La selecció pot durar només l'execució o guardar-se amb confirmació explícita. L'equivalència és compartida i es conserva encara que després es cancel·le la importació.
+- Es normalitzen únicament majúscules i espais. Es conserven accents i sufixos de normativa; no hi ha coincidències aproximades.
+- Una equivalència amb destí desaparegut o contradictori exigix nova selecció. La previsualització pot consultar equivalències però no les modifica.
+- El destí local queda fixat en memòria i es revalida abans d'importar; el nom original d'ITACA i la clau idempotent no canvien.
+
+## Confirmació individual i diagnòstic d'importació
+
+- Després del resum, cada estada nova es revalida i es mostra amb alumnat/NIA, cicle local, empresa, origen ITACA, destí local, dates, hores, altes i canvis de nom. L'operador tria `Importar`, `Ometre` (predeterminat) o `Aturar el lot`.
+- Aturar conserva les transaccions ja confirmades i deixa la resta sense processar. Les estades existents o pendents no requerixen confirmació; les repeticions d'estades omeses continuen omeses.
+- En seleccionar un centre dubtós es mostra una fila amb les dades d'ITACA i una taula dels candidats locals amb codi, adreça, localitat i criteri. Les dades absents es marquen `No informat`.
+- El resum final distingix creades, existents, pendents, omeses manualment, no processades i resultats que no s'han pogut verificar.
+- Un error tècnic atura el lot i mostra una referència UUID, la classe de l'error i el pas de persistència. El log conserva la mateixa referència amb classe, codi, fitxer, línia i traça sense arguments; no registra el missatge cru de l'excepció, SQL, bindings ni dades de la FE.
+- Si l'error arriba després del commit, es consulta la clau idempotent abans de comptar el resultat. Si la BD no permet verificar-lo, es marca com a desconegut. Repetir la importació no duplica les estades confirmades.
+
+- En donar d'alta un instructor, l'importador conserva el NIF com a clau no autoincremental; la FCT referencia exactament eixe NIF. La regressió s'executa amb claus foranes activades i listeners reals.
+
+## Esborranys locals per reprendre la importació
+
+- Cal aplicar `2026_12_09_130000_create_itaca_import_drafts_table` abans de recopilar una lectura nova. L'ordre comprova l'esquema abans d'obrir ITACA.
+- Després d'una lectura completa, `itaca:import --manual` guarda automàticament un esborrany en `itaca_import_drafts` abans de seleccionar centres o confirmar estades. Mostra un UUID i l'ordre de represa.
+- `itaca:import --resume=ID` demana el DNI del professor local, carrega només el seu esborrany i mostra la data de recopilació. No demana cognom, no exigix `--manual` i no obri Selenium.
+- En reprendre es reconstruïx el pla amb la BD actual: el cicle guardat és una proposta revalidada i les seleccions de centre es tornen a comprovar. Les estades noves requerixen confirmació individual; les ja importades es reconeixen per la clau idempotent encara que l'estat de l'esborrany no s'haguera pogut actualitzar.
+- Cada decisió actualitza l'estat per clau: creada, existent, pendent, omesa, no processada o desconeguda. Estos estats són orientatius i no autoritzen cap escriptura en reprendre.
+- `itaca:import --drafts` llista ID, data i recomptes del professor, sense carregar el JSON de la lectura. `itaca:import --delete-draft=ID` requerix confirmació i elimina només l'esborrany; les estades importades es conserven.
+- El JSON versionat conté només els camps permesos dels contractes FE, període, empresa, centre i instructor. Conserva el CIF fiscal verificat i les claus idempotents. No conté credencials, cookies, HTML, captures, sessions ni objectes PHP serialitzats.
+- No hi ha caducitat automàtica. La fotografia guardada no detecta canvis posteriors en ITACA; per actualitzar-la cal una lectura nova. Els registres de lectures incompletes no es guarden com a esborranys importables, i les formacions omeses abans d'obrir els detalls no disposen de dades per reprendre-les.
+- El CLI conserva el seu model de confiança: l'operador identifica el professor. L'acotació per professor evita una represa accidental d'un altre professor; no és autenticació web.
+
+## Assistent web des d'alumnat FCT
+
+- «Connexió SAO → Baixa FCT's a Intranet» obri `/itaca/import`. Esta opció no envia contrasenyes SAO. Les altres operacions conserven `/externalAuth` i el seu flux llegat.
+- Només un professor amb rol tutor pot consultar l'assistent. Cada procés i esborrany s'acota al professor de la sessió; els cicles seleccionables són els de `GrupoService::qTutor()`.
+- La lectura nova s'encua en la connexió `itaca`, cua `itaca`. El job manté Firefox en memòria durant el login manual i les preguntes anticipades de cicle. Les preguntes caduquen als 300 segons i el procés té un límit de 1800 segons.
+- Un bloqueig atòmic compartit impedix lectures concurrents de web, importació CLI, preview i diagnòstic ITACA. No es guarda cap sessió WebDriver. Cancel·lar una lectura activa deixa el job tancar Firefox abans d'alliberar la reserva.
+- Recarregar la pàgina recupera el procés propi actiu. Una lectura completa crea l'esborrany i permet revisar en pantalla cicles, candidats de centre i cada estada. Cada confirmació consumeix una versió del pla del servidor; peticions repetides o decisions locals caducades no importen automàticament.
+- Després d'importar una estada nova, la mateixa transacció fixa `colaboraciones.estado = 2` i assigna el tutor importador si el titular estava buit. Es conserva qualsevol altre titular. La pestanya «Col·labora» deriva de `situation = 3`, i «Mis col·laboracions» manté el filtre pels cicles de tutoria.
+- Les estades omeses, pendents, cancel·lades, fallides o ja importades no activen retroactivament col·laboracions. Aturar conserva els commits anteriors i marca la resta sense processar.
+- Eliminar un esborrany elimina també els plans web derivats que contenen una còpia de la lectura; es conserven les estades definitives.
+
+### Posada en marxa
+
+Cal la migració nova `2026_12_09_140000_create_itaca_import_runs_table`, a més de les migracions prèvies de codis de centre, claus d'importació, equivalències i esborranys. L'assistent comprova l'esquema abans de començar.
+
+```bash
+./vendor/bin/sail artisan migrate --path=database/migrations/2026_12_09_140000_create_itaca_import_runs_table.php
+./vendor/bin/sail artisan queue:work itaca --queue=itaca --timeout=1800 --tries=1 --sleep=1
+```
+
+- La connexió dedicada usa la taula `jobs` existent i `retry_after = 1920`, superior al timeout del job. `ITACA_QUEUE_CONNECTION` permet canviar-la per una altra connexió asíncrona preparada amb els mateixos terminis.
+- `ITACA_LOCK_STORE` ha d'apuntar a un magatzem compartit pels processos web i worker (per defecte `file` en el Sail local). `array` no és vàlid fora de tests.
+- `ITACA_VNC_URL` ha de ser accessible des de l'equip del tutor. En local és `http://localhost:7900/vnc.html`; en un servidor cal configurar l'adreça accessible corresponent.
+- Si l'entorn tenia configuració antiga en cache, executar `php artisan config:clear` en desenvolupament i reiniciar el worker dedicat perquè carregue els canvis. La cache de rutes es valida i es deixa neta en desenvolupament.
+- El worker ha de mantindre's en marxa mitjançant el gestor de processos del desplegament. Un worker arrancat amb `docker compose exec -d` en Sail dura fins que s'atura o es reinicia el contenidor.
+- Esta implementació s'ha activat en el Sail local amb la migració aplicada i un worker dedicat. No s'ha iniciat cap lectura real ni s'han importat estades durant la preparació.

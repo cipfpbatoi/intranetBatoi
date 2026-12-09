@@ -91,6 +91,64 @@ class ItacaFeReaderTest extends TestCase
         $this->assertSame($grid, $method->invoke(new ItacaFeReader($driver), 'Tutor/a'));
     }
 
+    /** Omet abans d'obrir detalls i pregunta una sola vegada per denominació. */
+    public function test_omet_cicle_abans_de_llegir_detalls_i_empreses(): void
+    {
+        $driver = Mockery::mock(RemoteWebDriver::class);
+        $driver->shouldReceive('executeScript')->andReturn(true);
+        $driver->shouldNotReceive('action');
+        $elements = [];
+        foreach (['Gestión', 'Formación', 'Búsqueda avanzada', 'Buscar'] as $label) {
+            $element = Mockery::mock(RemoteWebElement::class);
+            $element->shouldReceive('getDomProperty')->with('textContent')->andReturn($label);
+            $element->shouldReceive('isDisplayed')->andReturn(true);
+            $element->shouldReceive('click')->once();
+            $elements[$label] = $element;
+        }
+        $filter = Mockery::mock(RemoteWebElement::class);
+        $filter->shouldReceive('isDisplayed')->andReturn(true);
+        $filter->shouldReceive('clear')->once();
+        $filter->shouldReceive('sendKeys')->twice()->andReturnSelf();
+        $header = Mockery::mock(RemoteWebElement::class);
+        $header->shouldReceive('getDomProperty')->with('textContent')->andReturn('Tutor/a');
+        $cells = [];
+        for ($i = 0; $i < 12; $i++) {
+            $cell = Mockery::mock(RemoteWebElement::class);
+            $cell->shouldReceive('getText')->andReturn($i === 2 ? 'Cicle desconegut (LFP)' : '');
+            $cells[] = $cell;
+        }
+        $row = Mockery::mock(RemoteWebElement::class);
+        $row->shouldReceive('findElements')->andReturn($cells);
+        $container = Mockery::mock(RemoteWebElement::class);
+        $container->shouldReceive('findElements')->once()->andReturn([]);
+        $grid = Mockery::mock(RemoteWebElement::class);
+        $grid->shouldReceive('isDisplayed')->andReturn(true);
+        $grid->shouldReceive('getText')->andReturn('Pàgina de proves');
+        $grid->shouldReceive('findElement')->once()->andReturn($container);
+        $grid->shouldReceive('findElements')->andReturnUsing(fn ($by) =>
+            $by->getValue() === '.z-listheader-content' ? [$header] : [$row, $row]
+        );
+        $driver->shouldReceive('findElements')->andReturnUsing(function ($by) use ($elements, $grid, $filter): array {
+            return match ($by->getValue()) {
+                'a' => [$elements['Gestión'], $elements['Formación']],
+                'button' => [$elements['Búsqueda avanzada'], $elements['Buscar']],
+                '.z-listbox' => [$grid],
+                '.z-auxhead > th:nth-child(5) input' => [$filter],
+                default => throw new \RuntimeException('Consulta de detall inesperada.'),
+            };
+        });
+        $calls = 0;
+        $result = (new ItacaFeReader($driver))->read('12345678Z', 'PROVES', function ($name) use (&$calls) {
+            $this->assertSame('Cicle desconegut (LFP)', $name);
+            $calls++;
+            return null;
+        });
+        $this->assertSame(1, $calls);
+        $this->assertSame(2, $result['omitted']);
+        $this->assertSame([], $result['records']);
+        $this->assertSame([], $result['warnings']);
+    }
+
     /** Allibera els dobles de WebDriver. */
     protected function tearDown(): void
     {

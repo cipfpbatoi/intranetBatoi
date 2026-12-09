@@ -58,6 +58,32 @@ final class ItacaFePlacement
         );
     }
 
+    /** Exporta únicament camps necessaris per reconstruir una estada ja llegida. */
+    public function toDraft(): array
+    {
+        return [
+            'cif_empresa' => $this->cifEmpresa, 'centre_treball' => $this->centreTreball,
+            'nif_instructor' => $this->nifInstructor, 'data_inici' => $this->dataInici,
+            'data_fi' => $this->dataFi, 'hores' => $this->hores, 'codi_centre' => $this->codiCentre,
+            'empresa' => $this->empresa, 'centre' => $this->centre, 'instructor' => $this->instructor,
+            'nom_empresa' => $this->nomEmpresa, 'cif_fiscal_empresa' => $this->cifFiscalEmpresa,
+        ];
+    }
+
+    /** Reconstruïx camps permesos i revalida també la identitat fiscal administrativa. */
+    public static function fromDraft(array $source): self
+    {
+        $placement = self::fromItaca($source);
+        $fiscal = self::optional($source, 'cif_fiscal_empresa');
+        if ($fiscal === null) {
+            return $placement;
+        }
+        return $placement->withCompanyDetails($fiscal, $placement->nomEmpresa ?? ($placement->empresa['nombre'] ?? ''), [
+            'codi_centre' => $placement->codiCentre, 'nom_centre_verificat' => $placement->centreTreball,
+            'empresa' => $placement->empresa, 'centre' => $placement->centre, 'instructor' => $placement->instructor,
+        ]);
+    }
+
     /** Normalitza documents sense truncar identificadors especials d'ITACA. */
     public static function document(string $value): string
     {

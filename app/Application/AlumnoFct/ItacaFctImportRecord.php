@@ -27,6 +27,7 @@ final class ItacaFctImportRecord
         public readonly ?string $confirmacio,
         public readonly ?int $horesRealitzades,
         public readonly array $estades,
+        public readonly ?string $localCycleId = null,
     ) {
     }
 
@@ -57,6 +58,34 @@ final class ItacaFctImportRecord
         );
     }
 
+    /** Exportació explícita sense sessions, decisions de centre ni objectes serialitzats. */
+    public function toDraft(): array
+    {
+        return [
+            'nia' => $this->nia, 'cicle' => $this->cicle, 'data_inici' => $this->dataInici,
+            'data_fi' => $this->dataFi, 'tipus' => $this->tipus, 'autoritzacio' => $this->autoritzacio,
+            'hores_previstes' => $this->horesPrevistes, 'confirmacio' => $this->confirmacio,
+            'hores_realitzades' => $this->horesRealitzades, 'local_cycle_id' => $this->localCycleId,
+            'estades' => array_map(fn (ItacaFePlacement $placement) => $placement->toDraft(), $this->estades),
+        ];
+    }
+
+    /** Reconstruïx el contracte normalitzat d'una lectura local versionada. */
+    public static function fromDraft(array $source): self
+    {
+        if (!is_bool($source['autoritzacio'] ?? null)) {
+            throw new InvalidArgumentException('Autorització d’esborrany no vàlida.');
+        }
+        $record = self::fromItaca(array_replace($source, [
+            'autoritzacio' => $source['autoritzacio'] ? 'REQUERIDA' : 'NO REQUERIDA',
+        ]));
+        $record = $record->withPlacements(array_map(
+            fn (array $placement) => ItacaFePlacement::fromDraft($placement), $source['estades']
+        ));
+        $cycle = $source['local_cycle_id'] ?? null;
+        return $cycle === null ? $record : $record->withLocalCycle((string) $cycle);
+    }
+
     /** Retorna una clau idempotent per a una estada concreta. */
     public function identityKey(ItacaFePlacement $estada): string
     {
@@ -79,7 +108,17 @@ final class ItacaFctImportRecord
         return new self(
             $this->nia, $this->cicle, $this->dataInici, $this->dataFi, $this->tipus,
             $this->autoritzacio, $this->horesPrevistes, $this->confirmacio,
-            $this->horesRealitzades, $estades,
+            $this->horesRealitzades, $estades, $this->localCycleId,
+        );
+    }
+
+    /** Fixa el destí local sense alterar l'origen ni la clau idempotent. */
+    public function withLocalCycle(string $id): self
+    {
+        return new self(
+            $this->nia, $this->cicle, $this->dataInici, $this->dataFi, $this->tipus,
+            $this->autoritzacio, $this->horesPrevistes, $this->confirmacio,
+            $this->horesRealitzades, $this->estades, $id,
         );
     }
 

@@ -91,6 +91,8 @@ class AuthServiceProvider extends ServiceProvider
      * @var array
      */
     protected $policies = [
+        \Intranet\Entities\ItacaImportDraft::class => \Intranet\Policies\ItacaImportDraftPolicy::class,
+        \Intranet\Entities\ItacaImportRun::class => \Intranet\Policies\ItacaImportRunPolicy::class,
         'Intranet\Model' => 'Intranet\Policies\ModelPolicy',
         AssumpteParticular::class => AssumpteParticularPolicy::class,
         Empresa::class => EmpresaPolicy::class,

@@ -262,13 +262,13 @@ class ItacaFePreflightTest extends TestCase
         $this->assertSame('Nom anterior', $detail['nom_anterior']);
         $this->assertSame('Adreça', $detail['criteri']);
         $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Nom anterior', 'itacaCode' => null]);
-        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->creades);
         $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves', 'itacaCode' => 'CT-001', 'email' => 'local@example.test']);
         $this->assertDatabaseCount('centros', 1);
         $this->assertDatabaseHas('colaboraciones', ['id' => 4, 'idCentro' => 3]);
         $plan->prepare([$record], fn () => null);
         $this->assertSame(2, $plan->totals()['existent']);
-        $this->assertSame(2, $plan->import('12345678A')->existents);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->existents);
         $this->assertDatabaseCount('alumno_fcts', 2);
     }
 
@@ -296,7 +296,7 @@ class ItacaFePreflightTest extends TestCase
         $this->assertSame(1, $called);
         $this->assertSame(2, $plan->totals()['importable']);
         $this->assertDatabaseCount('alumno_fcts', 0);
-        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->creades);
         $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves']);
         $this->assertDatabaseHas('centros', ['id' => 8, 'nombre' => 'Segona seu']);
         $this->assertDatabaseCount('centros', 3);
@@ -312,7 +312,7 @@ class ItacaFePreflightTest extends TestCase
         foreach ([null, '999'] as $choice) {
             $plan->prepare([$record], fn () => $choice);
             $this->assertSame(2, $plan->totals()['pendent']);
-            $this->assertSame(2, $plan->import('12345678A')->pendents);
+            $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->pendents);
         }
         $this->assertDatabaseCount('centros', 1);
         $this->assertDatabaseCount('alumno_fcts', 0);
@@ -327,7 +327,7 @@ class ItacaFePreflightTest extends TestCase
         $plan->prepare([$record], fn () => null);
         $this->assertNull($plan->entries[0]['detail']['id_centre']);
         $this->assertSame('Carrer de Proves 1', $plan->entries[0]['detail']['adreca']);
-        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->creades);
         $this->assertDatabaseCount('centros', 1);
         $this->assertDatabaseCount('alumno_fcts', 2);
     }
@@ -341,7 +341,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$first, $second], fn () => null);
         $this->assertSame(4, $plan->totals()['pendent']);
-        $this->assertSame(4, $plan->import('12345678A')->pendents);
+        $this->assertSame(4, $plan->import('12345678A', fn () => 'importar')->pendents);
         $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Centre de proves']);
         $this->assertDatabaseCount('alumno_fcts', 0);
     }
@@ -353,7 +353,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$record, $record], fn () => null);
         DB::table('centros')->update(['nombre' => 'Canvi extern']);
-        $result = $plan->import('12345678A');
+        $result = $plan->import('12345678A', fn () => 'importar');
         $this->assertSame(4, $result->pendents);
         $this->assertSame(0, $result->existents);
         $this->assertDatabaseHas('centros', ['nombre' => 'Canvi extern', 'itacaCode' => null]);
@@ -367,7 +367,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$this->record($this->completeDetails())], fn () => null);
         DB::table('centros')->insert(['id' => 50, 'idEmpresa' => 2, 'nombre' => 'Centre de proves', 'itacaCode' => 'CT-001']);
-        $this->assertSame(2, $plan->import('12345678A')->pendents);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->pendents);
         $this->assertDatabaseCount('centros', 1);
         $this->assertDatabaseCount('alumno_fcts', 0);
     }
@@ -392,14 +392,15 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$this->record($this->completeDetails())], fn () => null);
         DB::statement("CREATE TRIGGER reject_placement BEFORE INSERT ON alumno_fcts BEGIN SELECT RAISE(ABORT, 'Fallada de prova'); END");
-        try {
-            $plan->import('12345678A');
-            $this->fail('La fallada SQL ha de propagar-se.');
-        } catch (\Illuminate\Database\QueryException) {
-            $this->assertSame('Nom antic', $plan->entries[0]['detail']['decisio']->expected['nombre']);
-            $this->assertDatabaseHas('centros', ['nombre' => 'Nom antic', 'itacaCode' => null]);
-            $this->assertDatabaseCount('alumno_fcts', 0);
-        }
+        $result = $plan->import('12345678A', fn () => 'importar');
+        $this->assertInstanceOf(\Illuminate\Database\QueryException::class, $result->error);
+        $this->assertSame('guardar_estada', $result->errorStage);
+        $this->assertSame(0, $result->creades);
+        $this->assertSame(1, $result->pendents);
+        $this->assertSame(1, $result->noProcessades);
+        $this->assertSame('Nom antic', $plan->entries[0]['detail']['decisio']->expected['nombre']);
+        $this->assertDatabaseHas('centros', ['nombre' => 'Nom antic', 'itacaCode' => null]);
+        $this->assertDatabaseCount('alumno_fcts', 0);
     }
 
     /** La revalidació repetix la coincidència i rebutja ambigüitats aparegudes després del resum. */
@@ -409,7 +410,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$this->record($this->completeDetails())], fn () => null);
         DB::table('centros')->insert(['idEmpresa' => 2, 'nombre' => 'Una altra seu', 'direccion' => 'Carrer de Proves 1']);
-        $this->assertSame(2, $plan->import('12345678A')->pendents);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->pendents);
         $this->assertDatabaseCount('alumno_fcts', 0);
         $this->assertDatabaseHas('centros', ['id' => 3, 'itacaCode' => null]);
     }
@@ -422,7 +423,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$this->record($this->completeDetails())], fn () => '3');
         DB::table('centros_instructores')->delete();
-        $this->assertSame(2, $plan->import('12345678A')->pendents);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->pendents);
         $this->assertDatabaseCount('alumno_fcts', 0);
         $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Nom antic', 'itacaCode' => null]);
     }
@@ -440,7 +441,7 @@ class ItacaFePreflightTest extends TestCase
             $this->assertSame(['8'], array_column($detail['candidats'], 'id'));
             return '8';
         });
-        $this->assertSame(2, $plan->import('12345678A')->creades);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->creades);
         $this->assertDatabaseHas('centros', ['id' => 3, 'itacaCode' => 'ALTRE', 'nombre' => 'Seu incompatible']);
         $this->assertDatabaseHas('centros', ['id' => 8, 'itacaCode' => 'CT-001', 'nombre' => 'Centre de proves']);
     }
@@ -459,7 +460,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$first, $second], fn () => null);
         $this->assertSame(4, $plan->totals()['importable']);
-        $saved = $plan->import('12345678A');
+        $saved = $plan->import('12345678A', fn () => 'importar');
         $this->assertSame([], $saved->avisos());
         $this->assertSame(4, $saved->creades);
         $this->assertDatabaseCount('empresas', 1);
@@ -482,7 +483,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$first, $second], fn () => null);
         $this->assertSame(4, $plan->totals()['pendent']);
-        $this->assertSame(4, $plan->import('12345678A')->pendents);
+        $this->assertSame(4, $plan->import('12345678A', fn () => 'importar')->pendents);
         $this->assertSame(0, DB::table('centros')->whereNotNull('itacaCode')->count());
         $this->assertDatabaseCount('alumno_fcts', 0);
     }
@@ -498,7 +499,7 @@ class ItacaFePreflightTest extends TestCase
         $plan = new \Intranet\Application\AlumnoFct\ItacaFeImportPlan(new ItacaFeImportService());
         $plan->prepare([$first, $second], fn () => null);
         $this->assertSame(4, $plan->totals()['importable']);
-        $saved = $plan->import('12345678A');
+        $saved = $plan->import('12345678A', fn () => 'importar');
         $this->assertSame([], $saved->avisos());
         $this->assertSame(4, $saved->creades);
         $this->assertDatabaseCount('centros', 2);
@@ -515,7 +516,7 @@ class ItacaFePreflightTest extends TestCase
         $plan->prepare([$record], fn () => null);
         $this->assertSame(2, $plan->totals()['existent']);
         $this->assertSame('Nom local conservat', $plan->entries[0]['detail']['centre']);
-        $this->assertSame(2, $plan->import('12345678A')->existents);
+        $this->assertSame(2, $plan->import('12345678A', fn () => 'importar')->existents);
         $this->assertDatabaseHas('centros', ['id' => 3, 'nombre' => 'Nom local conservat']);
     }
 

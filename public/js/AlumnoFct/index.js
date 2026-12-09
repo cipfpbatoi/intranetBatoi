@@ -145,19 +145,43 @@
             });
         }
 
+        var saoAction = document.getElementById('accion');
+        var saoPasswordFields = document.getElementById('sao-password-fields');
+        var itacaHelp = document.getElementById('itaca-import-help');
+        function updateSaoAction() {
+            var importing = saoAction && saoAction.value === 'importa';
+            if (saoPasswordFields) {
+                saoPasswordFields.hidden = importing;
+                saoPasswordFields.querySelectorAll('input').forEach(function (input) {
+                    input.disabled = importing;
+                    if (importing) input.value = '';
+                });
+            }
+            if (itacaHelp) itacaHelp.hidden = !importing;
+        }
+        if (saoAction) saoAction.addEventListener('change', updateSaoAction);
+        updateSaoAction();
+        var passwordForm = document.getElementById('formPassword');
+        if (passwordForm) passwordForm.addEventListener('submit', function () {
+            passwordForm.action = saoAction && saoAction.value === 'importa' ? saoAction.dataset.itacaUrl : '/externalAuth';
+        });
+
         document.querySelectorAll('#password .submit').forEach(function (button) {
             button.addEventListener('click', function (event) {
                 event.preventDefault();
-                localStorage.setItem('cur_modal', '#password');
+                var importing = saoAction && saoAction.value === 'importa';
+                if (!importing) localStorage.setItem('cur_modal', '#password');
                 hideModal('password');
 
                 var formPassword = document.getElementById('formPassword');
                 if (formPassword) {
+                    updateSaoAction();
+                    formPassword.action = importing ? saoAction.dataset.itacaUrl : '/externalAuth';
                     formPassword.submit();
                 }
 
                 button.setAttribute('href', '');
-                openModal('loading');
+                if (!importing) openModal('loading');
             });
         });
     });
