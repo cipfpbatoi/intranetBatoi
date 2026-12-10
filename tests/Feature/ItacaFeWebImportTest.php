@@ -39,7 +39,7 @@ class ItacaFeWebImportTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['itaca.lock_store' => 'array', 'cache.stores.array.serialize' => false]);
+        config(['itaca.secret_store' => 'array', 'itaca.lock_store' => 'array', 'cache.stores.array.serialize' => false]);
         config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:']);
         DB::setDefaultConnection('sqlite');
         DB::purge('sqlite');
@@ -198,18 +198,18 @@ class ItacaFeWebImportTest extends TestCase
     public function test_encua_sense_credencials_i_reserva_navegador(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         Queue::assertPushed(ReadItacaFeImport::class, fn ($job) => $job->runId === $run->id && $job->queue === 'itaca');
         $this->assertSame('queued', $run->status);
         $this->assertStringNotContainsString('password', json_encode($run->toArray()));
         try {
-            $this->web->start($this->user);
+            $this->web->start($this->user, 'SECRET_ITACA_PROVA');
             $this->fail('Cal reservar el navegador.');
         } catch (ValidationException) {
             $this->assertDatabaseCount('itaca_import_runs', 1);
         }
         $this->web->cancel($this->user, $run->id);
-        $next = $this->web->start($this->user);
+        $next = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $this->assertNotSame($run->id, $next->id);
     }
 
@@ -218,26 +218,26 @@ class ItacaFeWebImportTest extends TestCase
     {
         config(['itaca.web_connection' => 'sync']);
         try {
-            $this->web->start($this->user);
+            $this->web->start($this->user, 'SECRET_ITACA_PROVA');
             $this->fail('No es pot esperar en HTTP.');
         } catch (ValidationException) {
             $this->assertDatabaseCount('itaca_import_runs', 0);
         }
         Schema::drop('itaca_import_runs');
         $this->expectException(ValidationException::class);
-        $this->web->start($this->user);
+        $this->web->start($this->user, 'SECRET_ITACA_PROVA');
     }
 
     /** El job conserva la lectura completa i publica un pla sense importar automàticament. */
     public function test_job_llegeix_i_prepara_esborrany_amb_tutor_verificat(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $sessions = Mockery::mock(ItacaSessionService::class);
         $sessions->shouldReceive('diagnose')->once()->andReturnUsing(function ($dni, $password, $onStatus, $manual, $seconds, $read): array {
             $this->assertSame('12345678Z', $dni);
-            $this->assertSame('', $password);
-            $this->assertTrue($manual);
+            $this->assertSame('SECRET_ITACA_PROVA', $password);
+            $this->assertFalse($manual);
             $read(Mockery::mock(RemoteWebDriver::class));
             return ['status' => 'ok'];
         });
@@ -262,7 +262,7 @@ class ItacaFeWebImportTest extends TestCase
     public function test_respon_cicle_una_vegada_i_només_de_tutoria(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $run->update(['status' => 'cycle', 'question' => ['name' => 'ITACA desconegut', 'token' => 'question-1']]);
         try {
             $this->web->answerCycle($this->user, $run->id, 'question-1', '999', false);
@@ -278,9 +278,10 @@ class ItacaFeWebImportTest extends TestCase
     }
 
     /** El modal redirigix a l'assistent sense requerir cap contrasenya SAO. */
-    public function test_entrada_web_sense_password_i_amb_policy_tutor(): void
+    public function test_entrada_web_amb_password_itaca_i_policy_tutor(): void
     {
-        $this->post(route('itaca.import.open'), ['accion' => 'importa'])->assertRedirect(route('itaca.import.index'));
+        Queue::fake();
+        $this->post(route('itaca.import.open'), ['accion' => 'importa', 'password' => 'SECRET_ITACA_PROVA', 'dni' => 'IGNORAT', 'surname' => 'IGNORAT'])->assertRedirect(route('itaca.import.index'));
         $this->post(route('itaca.import.open'), ['accion' => 'annexes'])->assertSessionHasErrors('accion');
         $this->user->rol = 3;
         $this->post(route('itaca.import.open'), ['accion' => 'importa'])->assertForbidden();
@@ -304,7 +305,7 @@ class ItacaFeWebImportTest extends TestCase
         DB::table('ciclos')->update(['ciclo' => 'Cicle local autoritzat']);
         DB::table('ciclos')->insert(['id' => 2, 'ciclo' => 'Cicle de proves']);
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $questions = 0;
         Event::listen('eloquent.updated: '.ItacaImportRun::class, function ($updated) use (&$questions): void {
             if ($updated->status === 'cycle' && $updated->response === null) {
@@ -331,7 +332,7 @@ class ItacaFeWebImportTest extends TestCase
     {
         Queue::fake();
         config(['itaca.cycle_wait_seconds' => 0]);
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $this->executeJob($run, function ($cycle): array {
             $cycle('Cicle sense resposta');
             return ['records' => [], 'warnings' => []];
@@ -348,7 +349,7 @@ class ItacaFeWebImportTest extends TestCase
     public function test_job_cancel_lat_no_guarda_esborrany(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $this->executeJob($run, function ($cycle) use ($run): array {
             $this->web->cancel($this->user, $run->id);
             return ['records' => [$this->record()->withLocalCycle('1')], 'warnings' => []];
@@ -361,10 +362,10 @@ class ItacaFeWebImportTest extends TestCase
     public function test_timeout_del_worker_allibera_reserva(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         (new ReadItacaFeImport($run->id))->failed(new \RuntimeException('DADA_PRIVADA_NO_LOG'));
         $this->assertSame('failed', $run->fresh()->status);
-        $next = $this->web->start($this->user);
+        $next = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $this->assertNotSame($run->id, $next->id);
     }
 
@@ -372,7 +373,7 @@ class ItacaFeWebImportTest extends TestCase
     public function test_job_lectura_incompleta_no_es_importable(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         $this->executeJob($run, fn ($cycle) => ['records' => [$this->record()], 'warnings' => ['Lectura incompleta.']]);
         $this->assertSame('failed', $run->fresh()->status);
         $this->assertDatabaseCount('itaca_import_drafts', 0);
@@ -476,7 +477,11 @@ class ItacaFeWebImportTest extends TestCase
             return ['status' => 'ok'];
         });
         $reader = Mockery::mock(ItacaFeReader::class);
-        $reader->shouldReceive('read')->once()->andReturnUsing(fn ($dni, $surname, $cycle) => $read($cycle));
+        $reader->shouldReceive('read')->once()->andReturnUsing(function ($dni, $surname, $cycle) use ($read): array {
+            $this->assertSame((string) $this->user->dni, $dni);
+            $this->assertSame('PROVES', $surname);
+            return $read($cycle);
+        });
         $reader->shouldReceive('stage')->once()->andReturn('reading');
         $this->app->bind(ItacaFeReader::class, fn () => $reader);
         (new ReadItacaFeImport($run->id))->handle($sessions, $this->web, app(ItacaFeImportDraftService::class));
@@ -486,8 +491,173 @@ class ItacaFeWebImportTest extends TestCase
     public function test_livewire_recupera_lectura_activa_en_recarregar(): void
     {
         Queue::fake();
-        $run = $this->web->start($this->user);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
         Livewire::test(ItacaImportAssistant::class)->assertSet('runId', $run->id)->assertSee('Lectura en espera');
+    }
+
+    /** La contrasenya és obligatòria i no es conserva en el retorn de validació. */
+    public function test_formulari_exigix_password_i_no_el_repobla_en_errors(): void
+    {
+        Queue::fake();
+        $this->post(route('itaca.import.open'), ['accion' => 'importa'])->assertSessionHasErrors('password');
+        $this->assertDatabaseCount('itaca_import_runs', 0);
+        $this->post(route('itaca.import.open'), ['accion' => 'incorrecta', 'password' => 'SECRET_ITACA_PROVA'])
+            ->assertSessionHasErrors('accion');
+        $this->assertNull(session('_old_input.password'));
+        Queue::assertNothingPushed();
+    }
+
+    /** El DNI i el cognom enviats pel client no substituïxen la fitxa de la sessió. */
+    public function test_post_usa_identitat_de_fitxa_i_no_la_del_navegador(): void
+    {
+        Queue::fake();
+        $this->post(route('itaca.import.open'), ['accion' => 'importa', 'password' => 'SECRET_ITACA_PROVA',
+            'dni' => '99999999R', 'surname' => 'ALIÉ'])->assertRedirect(route('itaca.import.index'));
+        $run = ItacaImportRun::sole();
+        $this->assertSame($this->user->dni, $run->teacher_id);
+        $this->executeJob($run, function ($cycle): array {
+            return ['records' => [$this->record()->withLocalCycle($cycle('Cicle de proves'))], 'warnings' => []];
+        });
+        $this->assertSame('ready', $run->fresh()->status);
+    }
+
+    /** Sense primer cognom local no es publica una lectura ni es reserva Firefox. */
+    public function test_fitxa_incompleta_impedix_iniciar_lectura(): void
+    {
+        Queue::fake();
+        DB::table('profesores')->update(['apellido1' => null]);
+        $this->user->refresh();
+        try {
+            $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+            $this->fail('Cal un cognom local per cercar.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('itaca_import_runs', 0);
+        }
+        Queue::assertNothingPushed();
+    }
+
+    /** El secret viatja xifrat i es consumix una sola vegada, sense alterar-ne els espais. */
+    public function test_secret_xifrat_i_consum_unic_sense_serialitzacio_en_cua(): void
+    {
+        Queue::fake();
+        $password = '  SECRET_ITACA_PROVA  ';
+        $run = $this->web->start($this->user, $password);
+        $key = 'itaca-fe-secret:'.$run->id;
+        $encrypted = Cache::store('array')->get($key);
+        $this->assertIsString($encrypted);
+        $this->assertStringNotContainsString('SECRET_ITACA_PROVA', $encrypted);
+        $packet = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($encrypted), true);
+        $this->assertSame($run->id, $packet['run_id']);
+        $this->assertSame((string) $this->user->dni, $packet['teacher_id']);
+        $this->assertStringNotContainsString('SECRET_ITACA_PROVA', json_encode($run->getAttributes()));
+        Queue::assertPushed(ReadItacaFeImport::class, function ($job): bool {
+            $this->assertStringNotContainsString('SECRET_ITACA_PROVA', serialize($job));
+            return true;
+        });
+        $this->assertSame($password, $this->web->takePassword($run));
+        $this->assertNull(Cache::store('array')->get($key));
+        $this->assertNull($this->web->takePassword($run));
+    }
+
+    /** El límit de cinc minuts s'aplica encara que la configuració demane més temps. */
+    public function test_secret_caduca_com_a_maxim_en_cinc_minuts(): void
+    {
+        Queue::fake();
+        config(['itaca.secret_ttl' => 900]);
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+        $packet = json_decode(\Illuminate\Support\Facades\Crypt::decryptString(Cache::store('array')->get('itaca-fe-secret:'.$run->id)), true);
+        $this->assertLessThanOrEqual(now()->getTimestamp() + 300, $packet['expires_at']);
+        $this->travel(301)->seconds();
+        $this->assertNull($this->web->takePassword($run));
+    }
+
+    /** Un paquet d'un altre procés o professor no es pot reutilitzar. */
+    public function test_secret_rebutja_vinculacio_aliena_i_xifrat_corromput(): void
+    {
+        Queue::fake();
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+        $key = 'itaca-fe-secret:'.$run->id;
+        $packet = json_decode(\Illuminate\Support\Facades\Crypt::decryptString(Cache::store('array')->get($key)), true);
+        foreach (['run_id', 'teacher_id'] as $field) {
+            $invalid = array_replace($packet, [$field => 'ALIÉ']);
+            Cache::store('array')->put($key, \Illuminate\Support\Facades\Crypt::encryptString(json_encode($invalid)), 300);
+            $this->assertNull($this->web->takePassword($run));
+        }
+        Cache::store('array')->put($key, 'PAQUET_CORROMPUT', 300);
+        $this->assertNull($this->web->takePassword($run));
+        $this->assertNull(Cache::store('array')->get($key));
+    }
+
+    /** Cancel·lar o fallar el worker elimina també qualsevol credencial encara no consumida. */
+    public function test_secret_es_neteja_en_cancel_lacio_i_fallada(): void
+    {
+        Queue::fake();
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+        $this->web->cancel($this->user, $run->id);
+        $this->assertNull(Cache::store('array')->get('itaca-fe-secret:'.$run->id));
+        $other = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+        (new ReadItacaFeImport($other->id))->failed(new \RuntimeException('SECRET_ITACA_PROVA'));
+        $this->assertNull(Cache::store('array')->get('itaca-fe-secret:'.$other->id));
+        $this->assertSame('failed', $other->fresh()->status);
+    }
+
+    /** Si publicar el job falla, no queda una contrasenya òrfena ni la reserva bloquejada. */
+    public function test_secret_es_neteja_si_falla_publicar_el_job(): void
+    {
+        Queue::fake();
+        $bus = Mockery::mock(\Illuminate\Contracts\Bus\Dispatcher::class);
+        $bus->shouldReceive('dispatch')->once()->andThrow(new \LogicException('SECRET_ITACA_PROVA'));
+        $this->app->instance(\Illuminate\Contracts\Bus\Dispatcher::class, $bus);
+        try {
+            $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+            $this->fail('La publicació ha de fallar.');
+        } catch (ValidationException $exception) {
+            $this->assertStringNotContainsString('SECRET_ITACA_PROVA', json_encode($exception->errors()));
+        }
+        $run = ItacaImportRun::sole();
+        $this->assertSame('failed', $run->status);
+        $this->assertNull(Cache::store('array')->get('itaca-fe-secret:'.$run->id));
+        $lock = Cache::store('array')->lock(ItacaFeWebImportService::BROWSER_LOCK, 30);
+        $this->assertTrue($lock->get());
+        $lock->release();
+    }
+
+    /** Sense secret vigent no es contacta amb Selenium i l'assistent informa de la caducitat. */
+    public function test_secret_absent_no_obri_navegador_i_mostra_motiu(): void
+    {
+        Queue::fake();
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+        $component = Livewire::test(ItacaImportAssistant::class);
+        $this->web->forgetPassword($run->id);
+        $sessions = Mockery::mock(ItacaSessionService::class);
+        $sessions->shouldNotReceive('diagnose');
+        (new ReadItacaFeImport($run->id))->handle($sessions, $this->web, app(ItacaFeImportDraftService::class));
+        $this->assertSame('credentials_expired', $run->fresh()->stage);
+        $this->assertDatabaseCount('itaca_import_drafts', 0);
+        $component->call('refreshStatus')->assertSee('La contrasenya temporal ha caducat')->assertDontSee('Obri Firefox')
+            ->assertDontSee('SECRET_ITACA_PROVA');
+        $this->assertFalse(property_exists($component->instance(), 'password'));
+    }
+
+    /** Un login rebutjat no crea cap lectura i el diagnòstic no registra la contrasenya. */
+    public function test_login_rebutjat_neteja_secret_i_no_el_registra(): void
+    {
+        Queue::fake();
+        \Illuminate\Support\Facades\Log::spy();
+        $run = $this->web->start($this->user, 'SECRET_ITACA_PROVA');
+        $sessions = Mockery::mock(ItacaSessionService::class);
+        $sessions->shouldReceive('diagnose')->once()->andReturn(['status' => 'error', 'code' => 'authentication_rejected']);
+        (new ReadItacaFeImport($run->id))->handle($sessions, $this->web, app(ItacaFeImportDraftService::class));
+        $this->assertSame('authentication_rejected', $run->fresh()->stage);
+        $this->assertDatabaseCount('itaca_import_drafts', 0);
+        $this->assertNull(Cache::store('array')->get('itaca-fe-secret:'.$run->id));
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->once()->with(
+            'Error tècnic en l’assistent ITACA', Mockery::on(function ($context): bool {
+                $this->assertStringNotContainsString('SECRET_ITACA_PROVA', json_encode($context));
+                $this->assertArrayNotHasKey('message', $context);
+                return true;
+            })
+        );
     }
 
     /** Retorna una FE amb dos períodes distingibles i dades fictícies. */

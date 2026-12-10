@@ -22,7 +22,7 @@ use Intranet\Services\Automation\ItacaSessionService;
 use RuntimeException;
 use Throwable;
 
-/** Manté Firefox en memòria mentre el tutor completa el login i les decisions de cicle. */
+/** Autentica el tutor automàticament i manté el navegador durant les decisions de cicle. */
 class ReadItacaFeImport implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
@@ -48,13 +48,20 @@ class ReadItacaFeImport implements ShouldQueue
         }
         $run->refresh();
         $reading = null;
-        $stage = 'authentication';
+        $password = null;
+        $stage = 'credentials_expired';
         try {
             $this->active($run);
             $user = Profesor::findOrFail($run->teacher_id);
             $allowed = $web->cycles($user);
-            $result = $sessions->diagnose((string) $user->dni, '', null, true, 0,
-                function (RemoteWebDriver $driver) use ($run, $user, $web, $allowed, &$reading, &$stage): void {
+            $password = $web->takePassword($run);
+            if ($password === null) {
+                throw new RuntimeException('Les credencials han caducat o ja no estan disponibles.');
+            }
+            $stage = 'authentication';
+            $result = $sessions->diagnose((string) $user->dni, $password, null, false, 0,
+                function (RemoteWebDriver $driver) use ($run, $user, $web, $allowed, &$reading, &$stage, &$password): void {
+                    $password = null;
                     $this->active($run);
                     $run->update(['status' => 'reading', 'stage' => 'reading']);
                     $reader = app()->make(ItacaFeReader::class, ['driver' => $driver]);
@@ -65,9 +72,11 @@ class ReadItacaFeImport implements ShouldQueue
                         $stage = $reader->stage();
                     }
                 });
+            $password = null;
             $this->active($run);
             if ($result['status'] !== 'ok' || $reading === null || $reading['warnings'] !== []) {
-                throw new RuntimeException('Lectura incompleta.');
+                $stage = $result['code'] ?? $stage;
+                throw new RuntimeException('No s’ha completat l’accés o la lectura d’ITACA.');
             }
             $draft = $drafts->create((string) $user->dni, $reading['records']);
             $run->update(['draft_id' => $draft->id, 'status' => 'ready', 'question' => null, 'response' => null]);
@@ -78,7 +87,12 @@ class ReadItacaFeImport implements ShouldQueue
                 $web->fail($run, $exception, $stage);
             }
         } finally {
-            Cache::store(config('itaca.lock_store'))->restoreLock(ItacaFeWebImportService::BROWSER_LOCK, $run->lock_owner)->release();
+            $password = null;
+            try {
+                $web->forgetPassword($run->id);
+            } finally {
+                Cache::store(config('itaca.lock_store'))->restoreLock(ItacaFeWebImportService::BROWSER_LOCK, $run->lock_owner)->release();
+            }
         }
     }
 
@@ -124,12 +138,15 @@ class ReadItacaFeImport implements ShouldQueue
     public function failed(?Throwable $exception): void
     {
         $run = ItacaImportRun::find($this->runId);
-        if ($run === null) {
-            return;
+        try {
+            app(ItacaFeWebImportService::class)->forgetPassword($this->runId);
+            if ($run !== null && !in_array($run->status, ['ready', 'cancelled'], true)) {
+                app(ItacaFeWebImportService::class)->fail($run, $exception ?? new RuntimeException('Job interromput.'), 'worker');
+            }
+        } finally {
+            if ($run !== null) {
+                Cache::store(config('itaca.lock_store'))->restoreLock(ItacaFeWebImportService::BROWSER_LOCK, $run->lock_owner)->release();
+            }
         }
-        if (!in_array($run->status, ['ready', 'cancelled'], true)) {
-            app(ItacaFeWebImportService::class)->fail($run, $exception ?? new RuntimeException('Job interromput.'), 'worker');
-        }
-        Cache::store(config('itaca.lock_store'))->restoreLock(ItacaFeWebImportService::BROWSER_LOCK, $run->lock_owner)->release();
     }
 }

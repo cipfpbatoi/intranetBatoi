@@ -39,9 +39,11 @@ La connexió reutilitza `services.selenium.url` (`SELENIUM_URL`, amb host i
 port del Selenium existent). `ITACA_VNC_URL` ajusta l'enllaç mostrat a consola;
 `ITACA_LOGIN_WAIT_MS` ajusta l'espera (màxim deu minuts).
 
-Sense `--manual`, l'ordre demana usuari i contrasenya de manera interactiva;
-el segon factor es completa igualment des del VNC. El Selenium ha de tindre
-una plaça lliure. En producció, accedir al VNC amb el mecanisme privat habitual.
+Sense `--manual`, l'ordre demana usuari i contrasenya de manera interactiva i
+emplena automàticament el formulari. Si es detecta un segon factor o CAPTCHA,
+s'informa que l'accés no pot completar-se automàticament. Per a un diagnòstic
+amb intervenció humana s'usa `--manual`. El Selenium ha de tindre una plaça
+lliure. En producció, accedir al VNC amb el mecanisme privat habitual.
 
 Abans d'executar una importació persistent cal aplicar la migració
 `2026_11_27_120000_add_itaca_code_to_centros_table.php`. La previsualització
@@ -93,3 +95,18 @@ Els canvis efectuats pel mateix lot es tenen en compte per a les estades
 següents. Decisions contradictòries sobre el mateix centre o codi ITACA es
 marquen pendents abans de confirmar. Les estades ja existents no renomenen
 centres ni reassignen dades antigues.
+
+## Accés des de l'assistent web
+
+El flux de la vista d'alumnat FCT és desassistit: demana la contrasenya ITACA
+en el formulari i obté DNI i primer cognom de la fitxa del tutor autenticat.
+No mostra cap botó per obrir Firefox ni usa el mode manual. El worker consumix
+un secret temporal xifrat d'un sol ús amb una vigència màxima de cinc minuts.
+Els jobs i esborranys no contenen credencials. Els modes manuals descrits ací
+es mantenen exclusivament per al diagnòstic i la importació CLI.
+
+La UI distingix credencials caducades, accés rebutjat, verificació addicional,
+formulari inesperat, servei Selenium no disponible i timeout d'accés. En estos
+casos no es considera la lectura completa ni s'importen dades. Les proves
+simulen el navegador; una verificació real requerix que el tutor introduïsca
+la seua contrasenya en la interfície.

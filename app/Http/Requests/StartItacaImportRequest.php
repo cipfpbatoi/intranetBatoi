@@ -7,7 +7,7 @@ namespace Intranet\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 use Intranet\Entities\ItacaImportDraft;
 
-/** Valida l'entrada des del modal sense credencials ni identitat enviada pel client. */
+/** Valida l'entrada des del modal amb contrasenya efímera i identitat de la sessió. */
 class StartItacaImportRequest extends FormRequest
 {
     /** Requerix el tutor de la sessió actual. */
@@ -19,6 +19,6 @@ class StartItacaImportRequest extends FormRequest
     /** Només l'operació d'importació es desvia cap a ITACA. */
     public function rules(): array
     {
-        return ['accion' => 'required|in:importa'];
+        return ['accion' => 'required|in:importa', 'password' => 'required|string'];
     }
 }

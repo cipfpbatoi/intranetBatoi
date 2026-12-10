@@ -146,21 +146,27 @@
         }
 
         var saoAction = document.getElementById('accion');
-        var saoPasswordFields = document.getElementById('sao-password-fields');
+        var saoPasswordLabel = document.getElementById('sao-password-label');
+        var decryptFields = document.getElementById('decrypt-fields');
         var itacaHelp = document.getElementById('itaca-import-help');
-        function updateSaoAction() {
+        function updateSaoAction(clearPassword) {
             var importing = saoAction && saoAction.value === 'importa';
-            if (saoPasswordFields) {
-                saoPasswordFields.hidden = importing;
-                saoPasswordFields.querySelectorAll('input').forEach(function (input) {
+            if (saoPasswordLabel && saoAction) {
+                saoPasswordLabel.textContent = importing ? saoAction.dataset.itacaPasswordLabel : saoAction.dataset.saoPasswordLabel;
+            }
+            var password = document.getElementById('sao-password');
+            if (password && clearPassword === true) password.value = '';
+            if (decryptFields) {
+                if (importing) decryptFields.hidden = true;
+                decryptFields.querySelectorAll('input').forEach(function (input) {
                     input.disabled = importing;
                     if (importing) input.value = '';
                 });
             }
             if (itacaHelp) itacaHelp.hidden = !importing;
         }
-        if (saoAction) saoAction.addEventListener('change', updateSaoAction);
-        updateSaoAction();
+        if (saoAction) saoAction.addEventListener('change', function () { updateSaoAction(true); });
+        updateSaoAction(false);
         var passwordForm = document.getElementById('formPassword');
         if (passwordForm) passwordForm.addEventListener('submit', function () {
             passwordForm.action = saoAction && saoAction.value === 'importa' ? saoAction.dataset.itacaUrl : '/externalAuth';
@@ -170,6 +176,8 @@
             button.addEventListener('click', function (event) {
                 event.preventDefault();
                 var importing = saoAction && saoAction.value === 'importa';
+                var form = document.getElementById('formPassword');
+                if (form && typeof form.reportValidity === 'function' && !form.reportValidity()) return;
                 if (!importing) localStorage.setItem('cur_modal', '#password');
                 hideModal('password');
 

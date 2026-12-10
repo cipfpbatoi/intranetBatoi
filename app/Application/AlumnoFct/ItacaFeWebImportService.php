@@ -6,6 +6,7 @@ namespace Intranet\Application\AlumnoFct;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -48,14 +49,17 @@ class ItacaFeWebImportService
                     ->update(['status' => 'failed', 'stage' => 'timeout']);
             }
             $run->refresh();
+            $this->forgetPassword($run->id);
         }
         return $run;
     }
 
     /** Comprova l'entorn abans de reservar Firefox i publicar un job sense credencials. */
-    public function start(Profesor $user): ItacaImportRun
+    public function start(Profesor $user, #[\SensitiveParameter] string $password): ItacaImportRun
     {
         $this->checkSchema();
+        $this->check($password !== '', 'Cal indicar la contrasenya ITACA.');
+        $this->check(filled($user->dni) && filled($user->getRawOriginal('apellido1')), 'Cal informar el DNI i el primer cognom en la fitxa del tutor.');
         $this->check(count($this->cycles($user)) > 0, 'No tens cap cicle de tutoria disponible.');
         $connection = (string) config('itaca.web_connection');
         $queue = config('queue.connections.'.$connection);
@@ -67,7 +71,6 @@ class ItacaFeWebImportService
             'El temps de reserva de la cua ha de superar el temps màxim de lectura ITACA.');
         $this->check(($queue['driver'] ?? '') !== 'database' || Schema::hasTable($queue['table'] ?? 'jobs'),
             'Falta la taula de treballs de la cua.');
-        $this->check(filter_var(config('itaca.vnc_url'), FILTER_VALIDATE_URL) !== false, 'Cal configurar l’adreça de Firefox/VNC.');
         $this->check(filled(config('services.selenium.url')) && filter_var(config('itaca.url'), FILTER_VALIDATE_URL) !== false,
             'Cal configurar el servei de navegador i l’adreça d’ITACA.');
         $store = config('itaca.lock_store');
@@ -80,15 +83,75 @@ class ItacaFeWebImportService
                 'id' => (string) Str::uuid(), 'teacher_id' => $user->dni, 'status' => 'queued',
                 'stage' => 'queued', 'lock_owner' => $lock->owner(), 'deadline' => now()->addSeconds($timeout),
             ]);
+            $ttl = max(1, min(300, (int) config('itaca.secret_ttl', 300)));
+            $packet = ['version' => 1, 'run_id' => $run->id, 'teacher_id' => (string) $user->dni,
+                'expires_at' => now()->addSeconds($ttl)->getTimestamp(), 'password' => $password];
+            $this->check($this->secretStore()->put($this->secretKey($run->id), Crypt::encryptString(json_encode($packet, JSON_THROW_ON_ERROR)), $ttl),
+                'No s’han pogut preparar les credencials temporals.');
+            unset($packet);
+            $password = '';
             ReadItacaFeImport::dispatch($run->id)->onConnection($connection)->onQueue(config('itaca.web_queue', 'itaca'));
             return $run;
         } catch (Throwable $exception) {
             $lock->release();
             if (isset($run)) {
+                $this->forgetPassword($run->id);
                 $this->fail($run, $exception, 'publicar_lectura');
             }
             throw ValidationException::withMessages(['itaca' => 'No s’ha pogut posar en marxa la lectura ITACA.']);
         }
+    }
+
+    /** Consumix el paquet xifrat una sola vegada i valida la seua vinculació i vigència. */
+    public function takePassword(ItacaImportRun $run): ?string
+    {
+        $store = $this->secretStore();
+        $key = $this->secretKey($run->id);
+        $lock = $store->lock($key.':consume', 10);
+        if (!$lock->get()) {
+            return null;
+        }
+        try {
+            $encrypted = $store->pull($key);
+            if (!is_string($encrypted)) {
+                return null;
+            }
+            try {
+                $packet = json_decode(Crypt::decryptString($encrypted), true, 512, JSON_THROW_ON_ERROR);
+            } catch (Throwable) {
+                return null;
+            }
+            if (!is_array($packet) || ($packet['version'] ?? null) !== 1
+                || ($packet['run_id'] ?? null) !== $run->id || ($packet['teacher_id'] ?? null) !== (string) $run->teacher_id
+                || !is_int($packet['expires_at'] ?? null) || $packet['expires_at'] <= now()->getTimestamp()
+                || !is_string($packet['password'] ?? null) || $packet['password'] === '') {
+                return null;
+            }
+            return $packet['password'];
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /** Esborra el secret disponible en cancel·lacions, errors i tancament del worker. */
+    public function forgetPassword(string $runId): void
+    {
+        $this->secretStore()->forget($this->secretKey($runId));
+    }
+
+    /** Cache compartida entre web i worker, separable de la reserva de Firefox. */
+    private function secretStore()
+    {
+        $name = config('itaca.secret_store') ?: config('itaca.lock_store');
+        $this->check(app()->runningUnitTests() || config('cache.stores.'.$name.'.driver') !== 'array',
+            'Cal un magatzem compartit per transmetre les credencials a ITACA.');
+        return Cache::store($name);
+    }
+
+    /** Clau que només identifica un procés i no incorpora cap dada d'accés. */
+    private function secretKey(string $runId): string
+    {
+        return 'itaca-fe-secret:'.$runId;
     }
 
     /** Obri un esborrany propi reconstruint les decisions amb la BD actual. */
@@ -213,6 +276,7 @@ class ItacaFeWebImportService
         } else {
             ItacaImportRun::whereKey($id)->whereIn('status', ['login', 'reading', 'cycle'])->update(['status' => 'cancelled']);
         }
+        $this->forgetPassword($run->id);
     }
 
     /** Elimina un esborrany propi; la confirmació explícita correspon a la interfície. */

@@ -1,9 +1,16 @@
 <div @if($run && in_array($run->status, ['queued','login','reading','cycle'])) wire:poll.2s="refreshStatus" @endif>
     @php($t = fn($key) => __('itaca.'.$key, [], 'ca'))
-    <div class="d-flex gap-2 mb-3">
-        <button type="button" class="btn btn-primary" wire:click="start" wire:loading.attr="disabled">{{ $t('start') }}</button>
-        <a href="{{ route('alumnofct.index') }}" class="btn btn-secondary">{{ $t('back') }}</a>
-    </div>
+    <form method="POST" action="{{ route('itaca.import.open') }}" class="mb-3">
+        @csrf
+        <input type="hidden" name="accion" value="importa">
+        <label class="form-label" for="itaca-password">{{ $t('password') }}</label>
+        <input type="password" name="password" id="itaca-password" class="form-control mb-2" autocomplete="off" required>
+        <p class="small text-muted">{{ $t('login_help') }}</p>
+        <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">{{ $t('start') }}</button>
+            <a href="{{ route('alumnofct.index') }}" class="btn btn-secondary">{{ $t('back') }}</a>
+        </div>
+    </form>
     @foreach($errors->all() as $error)
         <div class="alert alert-danger" role="alert">{{ $error }}</div>
     @endforeach
@@ -11,10 +18,12 @@
         <div class="alert alert-info" role="status">{{ $t('status.'.$run->status) }}</div>
         @if(in_array($run->status, ['queued','login','reading','cycle']))
             <p>{{ $t('login') }}</p>
-            <a href="{{ config('itaca.vnc_url') }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary">{{ $t('firefox') }}</a>
             <button type="button" class="btn btn-outline-danger" wire:click="cancel" wire:loading.attr="disabled">{{ $t('cancel') }}</button>
         @endif
         @if($run->error_reference)
+            @if(in_array($run->stage, ['credentials_expired', 'authentication_rejected', 'authentication_additional_verification', 'authentication_timeout', 'authentication_form_missing', 'selenium_unavailable', 'navigation_failed'], true))
+                <p class="text-danger">{{ $t('errors.'.$run->stage) }}</p>
+            @endif
             <p class="text-danger">{{ $t('reference') }}: {{ $run->error_reference }}</p>
         @endif
         @if($question && in_array($run->status, ['ready','cycle']))

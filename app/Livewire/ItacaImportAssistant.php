@@ -48,14 +48,6 @@ class ItacaImportAssistant extends Component
         }
     }
 
-    /** Publica una lectura i deixa la petició HTTP lliure immediatament. */
-    public function start(): void
-    {
-        $this->perform(function (): void {
-            $this->runId = app(ItacaFeWebImportService::class)->start($this->teacher())->id;
-        });
-    }
-
     /** Reconstruïx la revisió d'un esborrany propi sense obrir Firefox. */
     public function resume(string $id): void
     {

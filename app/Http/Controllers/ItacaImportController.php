@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Intranet\Http\Controllers;
 
 use Illuminate\Support\Facades\Gate;
+use Intranet\Application\AlumnoFct\ItacaFeWebImportService;
 use Intranet\Entities\ItacaImportDraft;
 use Intranet\Http\Requests\StartItacaImportRequest;
 
@@ -18,9 +19,14 @@ class ItacaImportController extends Controller
         return view('fct.itaca-import');
     }
 
-    /** L'opció d'importació del modal no requerix ni transmet una contrasenya SAO. */
-    public function open(StartItacaImportRequest $request)
+    /** Publica la lectura amb el tutor de sessió i la contrasenya efímera d’ITACA. */
+    public function open(#[\SensitiveParameter] StartItacaImportRequest $request, ItacaFeWebImportService $imports)
     {
+        try {
+            $imports->start($request->user(), (string) $request->input('password'));
+        } finally {
+            $request->request->remove('password');
+        }
         return redirect()->route('itaca.import.index');
     }
 }

@@ -188,9 +188,9 @@ inicials dels DNI de huit dígits i els NIE.
 
 ## Assistent web des d'alumnat FCT
 
-- «Connexió SAO → Baixa FCT's a Intranet» obri `/itaca/import`. Esta opció no envia contrasenyes SAO. Les altres operacions conserven `/externalAuth` i el seu flux llegat.
+- «Connexió SAO → Baixa FCT's a Intranet» demana la contrasenya ITACA i inicia la lectura des d'un POST protegit amb CSRF; després obri `/itaca/import`. El DNI i el primer cognom provenen de la fitxa del tutor autenticat. Les altres operacions conserven `/externalAuth` i el seu flux llegat.
 - Només un professor amb rol tutor pot consultar l'assistent. Cada procés i esborrany s'acota al professor de la sessió; els cicles seleccionables són els de `GrupoService::qTutor()`.
-- La lectura nova s'encua en la connexió `itaca`, cua `itaca`. El job manté Firefox en memòria durant el login manual i les preguntes anticipades de cicle. Les preguntes caduquen als 300 segons i el procés té un límit de 1800 segons.
+- La lectura nova s'encua en la connexió `itaca`, cua `itaca`. El job emplena automàticament el DNI i la contrasenya i manté el navegador en memòria durant la lectura i les preguntes anticipades de cicle. El flux web no requerix obrir Firefox/VNC. Les preguntes caduquen als 300 segons i el procés té un límit de 1800 segons.
 - Un bloqueig atòmic compartit impedix lectures concurrents de web, importació CLI, preview i diagnòstic ITACA. No es guarda cap sessió WebDriver. Cancel·lar una lectura activa deixa el job tancar Firefox abans d'alliberar la reserva.
 - Recarregar la pàgina recupera el procés propi actiu. Una lectura completa crea l'esborrany i permet revisar en pantalla cicles, candidats de centre i cada estada. Cada confirmació consumeix una versió del pla del servidor; peticions repetides o decisions locals caducades no importen automàticament.
 - Després d'importar una estada nova, la mateixa transacció fixa `colaboraciones.estado = 2` i assigna el tutor importador si el titular estava buit. Es conserva qualsevol altre titular. La pestanya «Col·labora» deriva de `situation = 3`, i «Mis col·laboracions» manté el filtre pels cicles de tutoria.
@@ -208,7 +208,18 @@ Cal la migració nova `2026_12_09_140000_create_itaca_import_runs_table`, a més
 
 - La connexió dedicada usa la taula `jobs` existent i `retry_after = 1920`, superior al timeout del job. `ITACA_QUEUE_CONNECTION` permet canviar-la per una altra connexió asíncrona preparada amb els mateixos terminis.
 - `ITACA_LOCK_STORE` ha d'apuntar a un magatzem compartit pels processos web i worker (per defecte `file` en el Sail local). `array` no és vàlid fora de tests.
-- `ITACA_VNC_URL` ha de ser accessible des de l'equip del tutor. En local és `http://localhost:7900/vnc.html`; en un servidor cal configurar l'adreça accessible corresponent.
+- `ITACA_VNC_URL` només s'utilitza en els modes manuals de diagnòstic/CLI, que es conserven. No és un requisit del login web desassistit.
 - Si l'entorn tenia configuració antiga en cache, executar `php artisan config:clear` en desenvolupament i reiniciar el worker dedicat perquè carregue els canvis. La cache de rutes es valida i es deixa neta en desenvolupament.
 - El worker ha de mantindre's en marxa mitjançant el gestor de processos del desplegament. Un worker arrancat amb `docker compose exec -d` en Sail dura fins que s'atura o es reinicia el contenidor.
 - Esta implementació s'ha activat en el Sail local amb la migració aplicada i un worker dedicat. No s'ha iniciat cap lectura real ni s'han importat estades durant la preparació.
+
+### Contrasenya temporal per a l'accés web
+
+- El modal i l'assistent demanen només la contrasenya ITACA. La identitat i el cognom no s'accepten com a substitució des del navegador; una fitxa incompleta impedix publicar la lectura.
+- La contrasenya entra per POST, sense propietats públiques ni `wire:model` de Livewire, i no es repobla en errors de validació. Els camps de certificat/intranet queden exclosos de la petició ITACA.
+- `ITACA_SECRET_STORE` pot seleccionar una cache compartida per web i worker; si no s'indica, s'usa `ITACA_LOCK_STORE`. El paquet es guarda xifrat amb `Crypt`, vinculat a procés/professor i amb un venciment màxim de 300 segons. La caducitat és lògica: alguns backends poden eliminar físicament entrades caducades de manera diferida.
+- El job només serialitza l'ID del procés. Consumix el paquet una sola vegada, valida la vinculació i el venciment i elimina l'entrada abans d'accedir a ITACA. Cancel·lació, fallada de publicació i finalització del job també netegen l'entrada disponible.
+- La contrasenya queda limitada a la memòria de l'autenticació, sense guardar-la en processos, plans, esborranys, logs, failed_jobs ni arguments de processos. Els paràmetres sensibles de PHP es marquen amb `SensitiveParameter`.
+- Si el job tarda més de cinc minuts a començar, cal iniciar una lectura nova i tornar a introduir la contrasenya. No es reintenta automàticament el login.
+- Un rebuig d'accés, formulari no disponible, verificació addicional o timeout es mostra amb un motiu sanejat i sense crear un esborrany importable. No es modifica ni s'evita cap mecanisme d'autenticació del proveïdor.
+- Reprendre un esborrany complet no necessita contrasenya ni torna a connectar amb ITACA. Després d'actualitzar este flux cal reiniciar el worker dedicat perquè carregue el codi nou.

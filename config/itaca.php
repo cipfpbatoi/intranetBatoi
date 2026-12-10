@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'secret_store' => env('ITACA_SECRET_STORE'),
+    'secret_ttl' => 300,
     'web_connection' => env('ITACA_QUEUE_CONNECTION', 'itaca'),
     'web_queue' => 'itaca',
     'web_timeout' => 1800,
