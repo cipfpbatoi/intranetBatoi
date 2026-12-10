@@ -301,7 +301,7 @@ return array(
                 'sendCorreo' => 'Enviats Correus',
                 'imageRightAccept' => "Derechos de imagen aceptados",
                 'outOfSchoolActivityAccept' => "Acepta actividades extraescolares",
-                'DA' => 'NEE',
+                'DA' => 'DA/ACNEAE',
         ),
         'empty_option' => array(
             'default' => '-Selecciona-',

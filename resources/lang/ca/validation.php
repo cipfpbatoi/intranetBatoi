@@ -300,7 +300,7 @@ return array(
                 'sendCorreo' => 'Enviats Correus',
                 'imageRightAccept' => "Drets d'imatge",
                 'outOfSchoolActivityAccept' => "Accepta activitats extraescolars",
-                'DA' => 'NEE',
+                'DA' => 'DA/ACNEAE',
              ),
         'empty_option' => array(
             'default' => '-Selecciona-',
