@@ -11,7 +11,7 @@ use Livewire\Component;
 use Livewire\WithPagination;
 
 /**
- * Panell Livewire d'activitats de Direcció amb impressió del lot pendent d'ITACA.
+ * Panell d'activitats de Direcció amb resum de docència, desdoblaments i impressió ITACA.
  */
 class ActividadDireccionPanel extends Component
 {
@@ -285,10 +285,11 @@ class ActividadDireccionPanel extends Component
     {
         $desde = $this->parseActividadDate($actividad, 'desde');
         $hasta = $this->parseActividadDate($actividad, 'hasta');
+        $grupsParticipants = $actividad->grupos->pluck('codigo')->map(fn ($codigo) => (string) $codigo)->all();
         $profesores = $actividad->profesores
-            ->map(function ($profesor) use ($desde, $hasta): array {
+            ->map(function ($profesor) use ($desde, $hasta, $grupsParticipants): array {
                 $label = trim(($profesor->fullName ?? '') ?: ($profesor->dni ?? ''));
-                $grupsAfectats = $this->scheduledGroupsForProfesor((string) $profesor->dni, $desde, $hasta);
+                $grupsAfectats = $this->scheduledGroupsForProfesor((string) $profesor->dni, $desde, $hasta, $grupsParticipants);
 
                 return [
                     'dni' => (string) $profesor->dni,
@@ -302,7 +303,7 @@ class ActividadDireccionPanel extends Component
             ->values();
         $coordinador = $profesores->firstWhere('coordinador', true);
         $grups = $actividad->grupos
-            ->map(fn ($grup) => (string) ($grup->nombre ?? $grup->codigo ?? ''))
+            ->map(fn ($grup) => $this->groupLabel((string) $grup->codigo, (string) ($grup->nombre ?? '')))
             ->filter()
             ->values();
         $tipus = $actividad->getTipusActivitatOptions();
@@ -457,11 +458,12 @@ class ActividadDireccionPanel extends Component
     }
 
     /**
-     * Retorna els grups lectius del professor solapats amb l'activitat.
+     * Retorna cada grup solapat una vegada, amb participació i desdoblament de totes les sessions.
      *
-     * @return array<int, string>
+     * @param array<int, string> $grupsParticipants
+     * @return array<int, array{codigo: string, nom: string, desdoblada: bool, participa: bool}>
      */
-    private function scheduledGroupsForProfesor(string $dni, Carbon $desde, Carbon $hasta): array
+    private function scheduledGroupsForProfesor(string $dni, Carbon $desde, Carbon $hasta, array $grupsParticipants): array
     {
         $sesiones = Hora::horasAfectadas($desde->format('H:i'), $hasta->format('H:i'))
             ->map(fn ($codigo) => (int) $codigo)
@@ -473,12 +475,28 @@ class ActividadDireccionPanel extends Component
         }
 
         return $this->horarios()
-            ->gruposByProfesorDiaAndSesiones($dni, nameDay($desde->toDateString()), $sesiones)
-            ->pluck('idGrupo')
-            ->filter()
-            ->map(fn ($grup) => (string) $grup)
-            ->unique()
+            ->docenciaConDesdoble($dni, nameDay($desde->toDateString()), $sesiones)
+            ->filter(fn ($horario) => !empty($horario->idGrupo))
+            ->groupBy('idGrupo')
+            ->map(function ($horaris, $codigo) use ($grupsParticipants): array {
+                $codigo = (string) $codigo;
+
+                return [
+                    'codigo' => $codigo,
+                    'nom' => $this->groupLabel($codigo, (string) ($horaris->first()->Grupo->nombre ?? '')),
+                    'desdoblada' => $horaris->every(fn ($horari) => (bool) $horari->desdoblada),
+                    'participa' => in_array($codigo, $grupsParticipants, true),
+                ];
+            })
             ->values()
             ->all();
+    }
+
+    /**
+     * Presenta codi i nom sense perdre el codi quan el grup no té nom disponible.
+     */
+    private function groupLabel(string $codigo, string $nom): string
+    {
+        return $nom !== '' ? $codigo . ' — ' . $nom : $codigo;
     }
 }

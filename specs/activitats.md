@@ -176,6 +176,45 @@ ni la data d'última actualització de l'activitat.
 **Then** es conserven les dates existents i les desconegudes continuen buides.
 No s'usa `updated_at` ni la data actual com a substitut de la data d'impressió.
 
+## Grups i docència en el detall de Direcció
+
+Proposta aprovada per l'usuari: identificar els grups per codi i nom, indicar
+la seua participació i resumir el desdoblament per professor i grup.
+
+### Escenari 21: Identificar els grups participants
+
+**Given** una activitat amb grups associats
+**When** Direcció obri el detall de l'activitat
+**Then** cada grup participant mostra `codi — nom`. Si falta el nom, es conserva el codi.
+
+### Escenari 22: Identificar grups amb docència i participació
+
+**Given** un professor participant amb sessions coincidents amb l'horari de l'activitat
+**When** es mostra el resum de docència
+**Then** cada grup apareix una sola vegada per professor, amb codi i nom i amb
+`Participa en l’activitat` o `No participa en l’activitat`, segons la seua
+associació a l'activitat. Sense dades del grup, es conserva el codi.
+
+### Escenari 23: Desdoblament complet de la docència afectada
+
+**Given** les sessions afectades d'un professor en un grup
+**When** totes tenen un altre professor assignat al mateix grup, dia, sessió i mòdul
+**Then** el grup es mostra amb l'etiqueta `Desdoblada`.
+
+### Escenari 24: Una sessió sense desdoblament
+
+**Given** les sessions afectades d'un professor en un grup
+**When** almenys una no té un altre professor amb el mateix grup, dia, sessió i mòdul
+**Then** el grup es mostra amb l'etiqueta `No desdoblada`, encara que altres
+sessions estiguen desdoblades. Una fila duplicada del mateix professor no compta
+com a desdoblament. Les sessions fora de l'horari de l'activitat no alteren el resum.
+
+### Escenari 25: Professor sense docència coincident
+
+**Given** un professor participant sense sessions coincidents amb l'activitat
+**When** Direcció obri el detall
+**Then** es mostra `Sense docència assignada` i no apareixen grups afectats.
+
 ## Regles de negoci invariants
 
 - `complementaria` i `extraescolar` (llegat) no són el mateix camp; no intercanviar sense migració.
@@ -187,3 +226,7 @@ No s'usa `updated_at` ni la data actual com a substitut de la data d'impressió.
 - El panell de Direcció mostra el tipus a partir de `complementaria` amb les etiquetes `Complementària` i `Extraescolar`.
 - La data d'impressió de l'autorització es conserva en passar a Valorada o ITACA.
 - La generació del llistat ITACA requerix rol de Direcció i una petició POST.
+- El desdoblament del resum exigix un altre professor en el mateix grup, dia,
+  sessió i mòdul en totes les sessions coincidents amb l'activitat.
+- La participació d'un grup es determina per la seua associació a l'activitat,
+  independentment de si la docència està desdoblada.

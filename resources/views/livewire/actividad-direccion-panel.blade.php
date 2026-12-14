@@ -210,11 +210,23 @@
                                         <strong>{{ $participant['nom'] }}</strong>
                                         @if ($participant['teHorariDocent'])
                                             <span class="badge text-bg-danger" style="margin-left: 8px;">Té horari docent</span>
-                                            @foreach ($participant['grupsAfectats'] as $grup)
-                                                <span class="badge text-bg-warning" style="margin-left: 4px;">{{ $grup }}</span>
-                                            @endforeach
                                         @else
                                             <span class="badge text-bg-success" style="margin-left: 8px;">Sense docència assignada</span>
+                                        @endif
+                                        @if ($participant['grupsAfectats'] !== [])
+                                            <ul class="mt-2">
+                                                @foreach ($participant['grupsAfectats'] as $grup)
+                                                    <li class="mb-1">
+                                                        {{ $grup['nom'] }}
+                                                        <span class="badge {{ $grup['desdoblada'] ? 'text-bg-success' : 'text-bg-danger' }}">
+                                                            {{ __('models.Actividad.' . ($grup['desdoblada'] ? 'split_teaching' : 'unsplit_teaching')) }}
+                                                        </span>
+                                                        <span class="badge {{ $grup['participa'] ? 'text-bg-info' : 'text-bg-warning' }}">
+                                                            {{ __('models.Actividad.' . ($grup['participa'] ? 'group_participates' : 'group_not_participating')) }}
+                                                        </span>
+                                                    </li>
+                                                @endforeach
+                                            </ul>
                                         @endif
                                     </li>
                                 @endforeach

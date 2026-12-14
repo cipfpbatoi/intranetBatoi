@@ -107,6 +107,10 @@ return array(
             '0' => 'No comunicada'
         ),
         'Actividad' => array(
+            'split_teaching' => 'Desdoblada',
+            'unsplit_teaching' => 'No desdoblada',
+            'group_participates' => 'Participa en l’activitat',
+            'group_not_participating' => 'No participa en l’activitat',
             'itaca_print' => 'Imprimir Llistat Valorades per Itaca',
             'itaca_list' => 'Llistat d’activitats per a ITACA3',
             'itaca_empty' => 'No hi ha activitats valorades i finalitzades pendents del llistat per a ITACA.',

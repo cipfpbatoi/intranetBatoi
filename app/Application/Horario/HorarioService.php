@@ -139,6 +139,17 @@ class HorarioService
     }
 
     /**
+     * Retorna les sessions afectades amb grup i desdoblament del mateix mòdul.
+     *
+     * @param array<int, int|string> $sesiones
+     * @return EloquentCollection<int, Horario>
+     */
+    public function docenciaConDesdoble(string $dni, string $dia, array $sesiones): EloquentCollection
+    {
+        return $this->horarioRepository->docenciaConDesdoble($dni, $dia, $sesiones);
+    }
+
+    /**
      * @param array<int, string> $grupos
      * @return Collection<int, mixed>
      */

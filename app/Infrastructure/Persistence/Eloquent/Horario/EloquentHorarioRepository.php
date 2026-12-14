@@ -140,6 +140,33 @@ class EloquentHorarioRepository implements HorarioRepositoryInterface
             ->get();
     }
 
+    /**
+     * Carrega el grup i comprova si cada sessió té un altre docent del mateix mòdul.
+     *
+     * @param array<int, int|string> $sesiones
+     * @return EloquentCollection<int, Horario>
+     */
+    public function docenciaConDesdoble(string $dni, string $dia, array $sesiones): EloquentCollection
+    {
+        return Horario::query()
+            ->select('horarios.*')
+            ->selectSub(function ($query): void {
+                $query->from('horarios as altre')
+                    ->selectRaw('COUNT(*) > 0')
+                    ->whereColumn('altre.idGrupo', 'horarios.idGrupo')
+                    ->whereColumn('altre.dia_semana', 'horarios.dia_semana')
+                    ->whereColumn('altre.sesion_orden', 'horarios.sesion_orden')
+                    ->whereColumn('altre.modulo', 'horarios.modulo')
+                    ->whereColumn('altre.idProfesor', '<>', 'horarios.idProfesor');
+            }, 'desdoblada')
+            ->with('Grupo:codigo,nombre')
+            ->Profesor($dni)
+            ->Dia($dia)
+            ->whereNotNull('idGrupo')
+            ->whereIn('sesion_orden', $sesiones)
+            ->get();
+    }
+
     public function primeraByProfesorAndDateOrdered(string $dni, string $date): EloquentCollection
     {
         return Horario::Primera($dni, $date)

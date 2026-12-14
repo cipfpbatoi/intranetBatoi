@@ -23,7 +23,7 @@ use RuntimeException;
 use Tests\TestCase;
 
 /**
- * Prova el panell de Direcció i els lots d'impressió d'autorització i ITACA.
+ * Prova el panell de Direcció, els desdoblaments docents i els lots d'impressió.
  */
 class ActividadDireccionPanelTest extends TestCase
 {
@@ -166,8 +166,116 @@ class ActividadDireccionPanelTest extends TestCase
 
         $this->assertSame('Memòria activitat', $selected['objetivos']);
         $this->assertSame("Activitat per a consolidar aprenentatges.", $selected['justificacioRa']);
-        $this->assertSame(['2CFMLFPJ', '1CFMLFPG'], $selected['participants'][0]['grupsAfectats']);
-        $this->assertSame(['1r CFGM Estètica'], $selected['grups']);
+        $this->assertSame(['2CFMLFPJ', '1CFMLFPG'], array_column($selected['participants'][0]['grupsAfectats'], 'codigo'));
+        $this->assertSame(['GRP001 — 1r CFGM Estètica'], $selected['grups']);
+    }
+
+    /**
+     * Totes les sessions afectades han de tindre desdoblament per marcar el grup.
+     */
+    public function test_agrupa_docencia_amb_codi_nom_participacio_i_desdoblament_complet(): void
+    {
+        DB::table('horarios')->update(['idGrupo' => 'GRP001']);
+        DB::table('horarios')->insert([
+            ['idProfesor' => 'ACT200', 'idGrupo' => 'GRP001', 'dia_semana' => nameDay('2026-03-21'), 'sesion_orden' => 1, 'modulo' => 'MOD1'],
+            ['idProfesor' => 'ACT200', 'idGrupo' => 'GRP001', 'dia_semana' => nameDay('2026-03-21'), 'sesion_orden' => 2, 'modulo' => 'MOD2'],
+        ]);
+
+        $component = Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ActividadDireccionPanel::class)
+            ->call('mostrar', 2)
+            ->assertSee('GRP001 — 1r CFGM Estètica')
+            ->assertSee('Desdoblada')
+            ->assertSee('Participa en l’activitat');
+
+        $this->assertSame([
+            ['codigo' => 'GRP001', 'nom' => 'GRP001 — 1r CFGM Estètica', 'desdoblada' => true, 'participa' => true],
+        ], $component->get('selectedActividad')['participants'][0]['grupsAfectats']);
+
+        // Una sessió fora de l'interval de l'activitat no altera el resum.
+        DB::table('horarios')->insert([
+            'idProfesor' => 'ACT100', 'idGrupo' => 'GRP001', 'dia_semana' => nameDay('2026-03-21'), 'sesion_orden' => 3, 'modulo' => 'MOD3',
+        ]);
+        DB::table('horas')->insert(['codigo' => 3, 'hora_ini' => '15:00', 'hora_fin' => '15:55']);
+        Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ActividadDireccionPanel::class)
+            ->call('mostrar', 2)
+            ->assertSet('selectedActividad.participants.0.grupsAfectats.0.desdoblada', true);
+    }
+
+    /**
+     * Una única sessió sense altre docent fa que el grup no estiga desdoblat.
+     */
+    public function test_una_sessio_sense_desdoblament_marca_tot_el_grup_com_no_desdoblat(): void
+    {
+        DB::table('horarios')->update(['idGrupo' => 'GRP001']);
+        DB::table('horarios')->insert([
+            'idProfesor' => 'ACT200', 'idGrupo' => 'GRP001', 'dia_semana' => nameDay('2026-03-21'), 'sesion_orden' => 1, 'modulo' => 'MOD1',
+        ]);
+
+        $component = Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ActividadDireccionPanel::class)
+            ->call('mostrar', 2)
+            ->assertSee('No desdoblada')
+            ->assertSet('selectedActividad.participants.0.grupsAfectats.0.desdoblada', false);
+
+        $this->assertCount(1, $component->get('selectedActividad')['participants'][0]['grupsAfectats']);
+    }
+
+    /**
+     * El desdoblament exigix un altre professor i coincidència de grup, dia, sessió i mòdul.
+     */
+    public function test_no_compta_com_desdoblament_si_algun_criteri_no_coincidix(): void
+    {
+        $base = [
+            'idProfesor' => 'ACT200', 'idGrupo' => '2CFMLFPJ',
+            'dia_semana' => nameDay('2026-03-21'), 'sesion_orden' => 1, 'modulo' => 'MOD1',
+        ];
+        foreach ([
+            ['idProfesor' => 'ACT100'],
+            ['idGrupo' => 'ALTRE'],
+            ['dia_semana' => 'L'],
+            ['sesion_orden' => 2],
+            ['modulo' => 'ALTRE'],
+        ] as $diferencia) {
+            $id = DB::table('horarios')->insertGetId(array_replace($base, $diferencia));
+            Livewire::actingAs($this->direccionUser(), 'profesor')
+                ->test(ActividadDireccionPanel::class)
+                ->call('mostrar', 2)
+                ->assertSet('selectedActividad.participants.0.grupsAfectats.0.desdoblada', false);
+            DB::table('horarios')->where('id', $id)->delete();
+        }
+    }
+
+    /**
+     * Identifica grups no participants amb nom i conserva el codi sense dades del grup.
+     */
+    public function test_mostra_si_cada_grup_amb_docencia_participa_i_conserva_el_codi_sense_nom(): void
+    {
+        DB::table('horarios')->where('sesion_orden', 1)->update(['idGrupo' => 'GRP001']);
+        DB::table('actividad_grupo')->delete();
+
+        Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ActividadDireccionPanel::class)
+            ->call('mostrar', 2)
+            ->assertSee('GRP001 — 1r CFGM Estètica')
+            ->assertSee('No participa en l’activitat')
+            ->assertSee('No hi ha grups associats.')
+            ->assertSet('selectedActividad.participants.0.grupsAfectats.0.participa', false)
+            ->assertSet('selectedActividad.participants.0.grupsAfectats.1.nom', '1CFMLFPG');
+    }
+
+    /**
+     * Conserva el missatge quan no hi ha sessions coincidents amb l'activitat.
+     */
+    public function test_sense_docencia_coincident_no_mostra_grups_afectats(): void
+    {
+        Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ActividadDireccionPanel::class)
+            ->call('mostrar', 1)
+            ->assertSee('Sense docència assignada')
+            ->assertSet('selectedActividad.participants.0.grupsAfectats', [])
+            ->assertSet('selectedActividad.participants.0.teHorariDocent', false);
     }
 
     public function test_mostra_els_comentaris_del_professor_abans_d_autoritzar(): void

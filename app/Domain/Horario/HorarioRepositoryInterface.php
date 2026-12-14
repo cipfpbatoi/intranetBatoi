@@ -85,6 +85,14 @@ interface HorarioRepositoryInterface
     public function gruposByProfesorDiaAndSesiones(string $dni, string $dia, array $sesiones): Collection;
 
     /**
+     * Consulta les sessions amb grup i indicador de desdoblament per mòdul.
+     *
+     * @param array<int, int|string> $sesiones
+     * @return EloquentCollection<int, Horario>
+     */
+    public function docenciaConDesdoble(string $dni, string $dia, array $sesiones): EloquentCollection;
+
+    /**
      * @param array<int, string> $grupos
      * @return Collection<int, mixed>
      */
