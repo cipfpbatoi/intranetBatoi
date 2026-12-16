@@ -13,7 +13,7 @@ return [
         'template' => 'email.fct.contact',
         'route' => 'misColaboraciones',
         'fcts' => 0,
-        'estado' => 1,
+        'estado' => [0, 1],
         'unique' => 1,
     ],
     'revision' => [
