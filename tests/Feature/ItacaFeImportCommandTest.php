@@ -36,12 +36,14 @@ class ItacaFeImportCommandTest extends TestCase
                 'puestos', 'estado', 'created_at', 'updated_at'],
             'alumno_fcts' => ['id', 'itacaImportKey', 'idSao', 'idFct', 'idAlumno', 'idProfesor',
                 'desde', 'hasta', 'horas', 'autorizacion'],
-            'fcts' => ['id', 'idColaboracion', 'idInstructor', 'asociacion'],
+            'fcts' => ['id', 'idColaboracion', 'idInstructor', 'asociacion', 'correoInstructor', 'erasmus', 'cotutor'],
         ] as $table => $columns) {
             Schema::create($table, function (Blueprint $schema) use ($columns): void {
                 foreach ($columns as $column) {
                     if ($column === 'id') {
                         $schema->increments('id');
+                    } elseif (in_array($column, ['correoInstructor', 'erasmus'], true)) {
+                        $schema->boolean($column)->default(false);
                     } else {
                         $schema->string($column)->nullable();
                     }
@@ -187,7 +189,7 @@ class ItacaFeImportCommandTest extends TestCase
             ->expectsQuestion('Cognom del tutor per cercar candidats', 'PROVES')
             ->expectsOutput('Estades importables: 0. Existents: 2. Pendents: 0.')->assertSuccessful();
         $this->assertDatabaseCount('alumno_fcts', 2);
-        $this->assertDatabaseCount('fcts', 2);
+        $this->assertDatabaseCount('fcts', 1);
     }
 
     /** Les repeticions en una lectura no inflen el recompte d'altes del resum. */
@@ -617,6 +619,7 @@ class ItacaFeImportCommandTest extends TestCase
             $table->tinyInteger('asociacion');
             $table->boolean('correoInstructor')->default(false);
             $table->boolean('erasmus')->default(false);
+            $table->string('cotutor', 10)->nullable();
             $table->foreign('idColaboracion')->references('id')->on('colaboraciones');
             $table->foreign('idInstructor')->references('dni')->on('instructores');
         });
@@ -786,7 +789,7 @@ class ItacaFeImportCommandTest extends TestCase
             ->assertSuccessful();
         $this->assertDatabaseCount('itaca_import_drafts', 0);
         $this->assertDatabaseCount('alumno_fcts', 2);
-        $this->assertDatabaseCount('fcts', 2);
+        $this->assertDatabaseCount('fcts', 1);
     }
 
     /** Un cicle desaparegut obliga a triar un nou destí local durant la represa. */

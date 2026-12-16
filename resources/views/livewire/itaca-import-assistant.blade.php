@@ -3,6 +3,17 @@
     <form method="POST" action="{{ route('itaca.import.open') }}" class="mb-3">
         @csrf
         <input type="hidden" name="accion" value="importa">
+        @if($canDelegate)
+            <label class="form-label" for="itaca-target">{{ $t('target_dni') }}</label>
+            <input type="text" name="target_teacher_id" id="itaca-target" class="form-control mb-2" maxlength="10" wire:model.live.debounce.300ms="targetTeacherId">
+            <p class="small text-muted">{{ $t('target_help') }}</p>
+            @if($previewTarget)
+                <div wire:key="target-{{ $previewTarget->dni }}">
+                    <p>{{ $t('target') }}: <strong>{{ $previewTarget->fullName ?: $previewTarget->dni }}</strong></p>
+                    <label class="d-block mb-2"><input type="checkbox" name="confirm_target" value="1"> {{ $t('confirm_target') }}</label>
+                </div>
+            @endif
+        @endif
         <label class="form-label" for="itaca-password">{{ $t('password') }}</label>
         <input type="password" name="password" id="itaca-password" class="form-control mb-2" autocomplete="off" required>
         <p class="small text-muted">{{ $t('login_help') }}</p>
@@ -15,13 +26,14 @@
         <div class="alert alert-danger" role="alert">{{ $error }}</div>
     @endforeach
     @if($run)
+        <p>{{ $t('target') }}: <strong>{{ $target->fullName ?: $target->dni }}</strong></p>
         <div class="alert alert-info" role="status">{{ $t('status.'.$run->status) }}</div>
         @if(in_array($run->status, ['queued','login','reading','cycle']))
             <p>{{ $t('login') }}</p>
             <button type="button" class="btn btn-outline-danger" wire:click="cancel" wire:loading.attr="disabled">{{ $t('cancel') }}</button>
         @endif
         @if($run->error_reference)
-            @if(in_array($run->stage, ['credentials_expired', 'authentication_rejected', 'authentication_additional_verification', 'authentication_timeout', 'authentication_form_missing', 'selenium_unavailable', 'navigation_failed'], true))
+            @if(in_array($run->stage, ['authentication_form_still_visible', 'authentication_screen_unrecognized', 'credentials_expired', 'authentication_rejected', 'authentication_additional_verification', 'authentication_timeout', 'authentication_form_missing', 'selenium_unavailable', 'navigation_failed'], true))
                 <p class="text-danger">{{ $t('errors.'.$run->stage) }}</p>
             @endif
             <p class="text-danger">{{ $t('reference') }}: {{ $run->error_reference }}</p>
@@ -101,7 +113,7 @@
             <button type="button" class="btn btn-secondary" wire:click="keepDraft">{{ $t('keep') }}</button>
         </div>
     @endif
-    <table class="table table-sm"><thead><tr><th>ID</th><th>{{ $t('read_at') }}</th><th>{{ $t('placements') }}</th><th>{{ $t('imported_existing') }}</th><th>{{ $t('skipped') }}</th><th>{{ $t('pending') }}</th><th>{{ $t('actions') }}</th></tr></thead><tbody>
+    <table class="table table-sm"><thead><tr><th>ID</th><th>{{ $t('read_at') }}</th><th>{{ $t('placements') }}</th><th>{{ $t('imported_existing') }}</th><th>{{ $t('skipped') }}</th><th>{{ $t('pending') }}</th><th>{{ $t('target') }}</th><th>{{ $t('actions') }}</th></tr></thead><tbody>
         @foreach($drafts as $draft)
             <tr wire:key="draft-{{ $draft[0] }}">@foreach($draft as $value)<td>{{ $value }}</td>@endforeach
                 <td><button type="button" class="btn btn-sm btn-primary" wire:click="resume('{{ $draft[0] }}')" wire:loading.attr="disabled">{{ $t('resume') }}</button>

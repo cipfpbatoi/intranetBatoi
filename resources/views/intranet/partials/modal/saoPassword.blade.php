@@ -21,6 +21,9 @@
     @endif
     </div>
     <p id="itaca-import-help" class="text-muted">{{ __('itaca.login_help', [], 'ca') }}</p>
+    @if((new \Intranet\Policies\ItacaImportDraftPolicy())->canDelegate(authUser()))
+        <a class="btn btn-outline-primary" href="{{ route('itaca.import.index') }}">{{ __('itaca.delegated_import', [], 'ca') }}</a>
+    @endif
     <x-ui.errors />
 
 </x-modal>

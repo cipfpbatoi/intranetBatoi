@@ -42,7 +42,26 @@ final class ItacaFeCycleResolver
                 ? "No s'ha trobat el cicle d'ITACA {$name} per codi ni descripció en castellà o valencià."
                 : "El cicle d'ITACA {$name} coincidix amb diversos cicles locals; cal revisar-lo.";
         }
-        return ['cycle' => $reason === null ? $cycle : null, 'reason' => $reason, 'mapping' => $mapping];
+        return ['cycle' => $reason === null ? $cycle : null, 'reason' => $reason, 'mapping' => $mapping,
+            'unmatched' => $mapping === null && $matches->isEmpty()];
+    }
+
+    /** Deduïx només correspondències absents a partir de l'únic cicle del tutor destinatari. */
+    public function resolveForTutor(string $name, array $allowed): array
+    {
+        $resolution = $this->resolve($name);
+        $ids = array_values(array_unique(array_map('strval', $allowed)));
+        if (!$resolution['unmatched'] || count($ids) !== 1 || Ciclo::find($ids[0]) === null) {
+            return $resolution;
+        }
+
+        // La clau única evita substituir una equivalència creada per una altra execució.
+        ItacaCycleMapping::query()->insertOrIgnore([
+            'source_key' => self::key($name), 'source_name' => $name, 'cycle_id' => $ids[0],
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $this->resolve($name);
     }
 
     /** Guarda únicament una selecció confirmada i amb destí encara existent. */

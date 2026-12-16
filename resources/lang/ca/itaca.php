@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'target_dni' => 'DNI del professor destinatari',
+    'target' => 'Professor destinatari',
+    'target_help' => 'Deixa el DNI buit per importar la teua formació. Per importar per a un altre professor, indica el seu DNI i usa la teua contrasenya ITACA.',
+    'confirm_target' => 'Confirme el professor destinatari de la importació.',
+    'delegated_import' => 'Importa FE per a un altre professor',
     'origin' => 'Origen',
     'centre' => 'Centre',
     'local_centre' => 'Centre local',
@@ -58,7 +63,9 @@ return [
         'credentials_expired' => 'La contrasenya temporal ha caducat o ja no està disponible. Inicia una lectura nova i torna a introduir-la.',
         'authentication_rejected' => 'ITACA no ha acceptat l’accés. Revisa la contrasenya i torna a iniciar la lectura.',
         'authentication_additional_verification' => 'ITACA demana una verificació addicional que impedix completar l’accés automàtic.',
-        'authentication_timeout' => 'No s’ha pogut completar l’accés a ITACA. Revisa les credencials o si el servei requerix una verificació addicional.',
+        'authentication_timeout' => 'S’ha esgotat el temps per verificar l’accés a ITACA. No s’ha pogut determinar el motiu.',
+        'authentication_form_still_visible' => 'ITACA continua mostrant el formulari d’accés després del temps d’espera. No s’ha confirmat l’entrada; no s’ha pogut determinar el motiu.',
+        'authentication_screen_unrecognized' => 'Després d’intentar accedir a ITACA s’ha arribat a una pantalla que l’assistent no reconeix. No s’ha iniciat la lectura.',
         'authentication_form_missing' => 'No s’ha trobat el formulari d’accés esperat d’ITACA.',
         'selenium_unavailable' => 'El servei de connexió a ITACA no està disponible.',
         'navigation_failed' => 'No s’ha pogut obrir la pàgina d’accés a ITACA.',

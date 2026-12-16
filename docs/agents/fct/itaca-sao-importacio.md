@@ -155,6 +155,9 @@ inicials dels DNI de huit dígits i els NIE.
 
 ## Equivalències de cicles abans dels detalls
 
+- En el flux web, si una denominació no té equivalència ni coincidències locals i el tutor destinatari té un únic cicle de tutoria, es deduïx i es guarda automàticament en `itaca_cycle_mappings`, sense preguntar. Diversos grups del mateix cicle compten com un únic cicle. S’aplica també en reprendre esborranys sense cicle resolt, sense reconnectar a ITACA.
+- En importacions delegades es consulten els grups del destinatari, no els de l’operador. Les equivalències existents no se sobreescriuen automàticament; els conflictes, coincidències ambigües i tutors amb diversos cicles mantenen la revisió manual. Les decisions manuals explícites es conserven. El CLI manté la selecció actual.
+
 - `itaca:import --manual` comprova l'esquema d'`itaca_cycle_mappings` abans d'obrir la sessió. Cal aplicar la migració `2026_12_09_120000_create_itaca_cycle_mappings_table`.
 - Quan apareix un cicle al llistat, es resol abans d'obrir els detalls. Si no hi ha coincidència única, la consola permet triar un cicle local amb ID, codi, descripcions i normativa, ometre'l o cancel·lar.
 - Cada denominació es pregunta una vegada per lectura. Les formacions omeses no carreguen estades ni empreses i es compten separadament.
@@ -223,3 +226,19 @@ Cal la migració nova `2026_12_09_140000_create_itaca_import_runs_table`, a més
 - Si el job tarda més de cinc minuts a començar, cal iniciar una lectura nova i tornar a introduir la contrasenya. No es reintenta automàticament el login.
 - Un rebuig d'accés, formulari no disponible, verificació addicional o timeout es mostra amb un motiu sanejat i sense crear un esborrany importable. No es modifica ni s'evita cap mecanisme d'autenticació del proveïdor.
 - Reprendre un esborrany complet no necessita contrasenya ni torna a connectar amb ITACA. Després d'actualitzar este flux cal reiniciar el worker dedicat perquè carregue el codi nou.
+
+### Importació per compte d'un altre professor
+
+- El rol `jefe_practicas` pot entrar a `/itaca/import` encara que no tinga tutoria. En alumnat FCT disposa del botó «Importa FE per a un altre professor»; el modal SAO també enllaça a l'assistent.
+- El cap indica el DNI del destinatari, espera que es mostre el seu nom i confirma el destinatari. Introduïx la seua pròpia contrasenya ITACA: el login usa el DNI del cap de la sessió, mentre que la cerca usa el cognom local i verifica el NIF del destinatari en cada formació.
+- El destinatari ha d'existir, tindre primer cognom informat i cicles de tutoria disponibles. Les decisions i les confirmacions es limiten als cicles del destinatari. La FE i les col·laboracions noves o sense titular s'assignen al destinatari; es conserva qualsevol titular existent.
+- `teacher_id` continua sent el propietari del procés i l'esborrany. `target_teacher_id` identifica el destinatari. Els registres previs amb destí nul continuen sent importacions pròpies. El cap iniciador conserva els seus esborranys delegats; el destinatari no n'adquirix accés. Es revaliden el rol de cap i la tutoria abans de llegir o confirmar.
+- Cal aplicar `2026_12_11_120000_add_target_teacher_to_itaca_imports.php` i reiniciar el worker dedicat després d'actualitzar. El CLI conserva el comportament anterior.
+- El rol local no concedix permisos en ITACA: si el compte del cap no pot consultar les formacions del destinatari, la lectura no produïx cap esborrany parcial importable.
+
+### FCT compartida entre alumnes i períodes
+
+- La importació ITACA reutilitza una FCT amb la mateixa col·laboració i instructor, `asociacion = 4`, `erasmus = 0` i `correoInstructor = 0`, com el criteri del SAO llegat. Si hi ha diverses candidates compatibles, usa la de menor ID sense unificar-les.
+- Només crea una FCT quan no n'hi ha cap compatible. La nova FCT rep el cotutor de la col·laboració si té propietari local. Una FCT reutilitzada conserva els seus camps.
+- Cada estada conserva el seu `AlumnoFct`, professor destinatari, dates, hores, autorització i clau idempotent, encara que compartisca `idFct` amb altres alumnes o períodes. Tant el flux web com el CLI passen pel mateix servei.
+- Les FCT duplicades creades abans de la correcció no es reparen automàticament.

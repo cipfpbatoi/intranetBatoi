@@ -6,7 +6,7 @@ namespace Intranet\Entities;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** Coordina una lectura web i la revisió privada del seu esborrany. */
+/** Coordina una lectura web del propietari per a un tutor destinatari i la revisió privada del seu esborrany. */
 class ItacaImportRun extends Model
 {
     /** Taula de processos web. */
@@ -20,5 +20,5 @@ class ItacaImportRun extends Model
     /** Dades estructurades del procés, sense sessions ni credencials. */
     protected $casts = ['question' => 'array', 'response' => 'array', 'review' => 'array', 'deadline' => 'datetime'];
     /** No publica decisions internes ni tokens del bloqueig. */
-    protected $hidden = ['review', 'lock_owner', 'response', 'teacher_id'];
+    protected $hidden = ['review', 'lock_owner', 'response', 'teacher_id', 'target_teacher_id'];
 }

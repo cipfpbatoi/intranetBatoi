@@ -22,7 +22,7 @@ use Intranet\Services\Automation\ItacaSessionService;
 use RuntimeException;
 use Throwable;
 
-/** Autentica el tutor automàticament i manté el navegador durant les decisions de cicle. */
+/** Autentica el propietari i llig les formacions del tutor destinatari durant les decisions de cicle. */
 class ReadItacaFeImport implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
@@ -48,43 +48,46 @@ class ReadItacaFeImport implements ShouldQueue
         }
         $run->refresh();
         $reading = null;
+        $accessDiagnostic = [];
         $password = null;
         $stage = 'credentials_expired';
         try {
             $this->active($run);
             $user = Profesor::findOrFail($run->teacher_id);
-            $allowed = $web->cycles($user);
+            $target = $web->targetForRun($user, $run);
+            $allowed = $web->cycles($target);
             $password = $web->takePassword($run);
             if ($password === null) {
                 throw new RuntimeException('Les credencials han caducat o ja no estan disponibles.');
             }
             $stage = 'authentication';
             $result = $sessions->diagnose((string) $user->dni, $password, null, false, 0,
-                function (RemoteWebDriver $driver) use ($run, $user, $web, $allowed, &$reading, &$stage, &$password): void {
+                function (RemoteWebDriver $driver) use ($run, $user, $target, $web, $allowed, &$reading, &$stage, &$password): void {
                     $password = null;
                     $this->active($run);
                     $run->update(['status' => 'reading', 'stage' => 'reading']);
                     $reader = app()->make(ItacaFeReader::class, ['driver' => $driver]);
                     try {
-                        $reading = $reader->read((string) $user->dni, (string) $user->getRawOriginal('apellido1'),
+                        $reading = $reader->read((string) $target->dni, (string) $target->getRawOriginal('apellido1'),
                             fn (string $name) => $this->resolveCycle($run, $name, $allowed));
                     } finally {
                         $stage = $reader->stage();
                     }
                 });
             $password = null;
+            $accessDiagnostic = $result['diagnostic'] ?? [];
             $this->active($run);
             if ($result['status'] !== 'ok' || $reading === null || $reading['warnings'] !== []) {
                 $stage = $result['code'] ?? $stage;
                 throw new RuntimeException('No s’ha completat l’accés o la lectura d’ITACA.');
             }
-            $draft = $drafts->create((string) $user->dni, $reading['records']);
+            $draft = $drafts->create((string) $user->dni, $reading['records'], (string) $target->dni);
             $run->update(['draft_id' => $draft->id, 'status' => 'ready', 'question' => null, 'response' => null]);
             $web->prepare($user, $run);
         } catch (Throwable $exception) {
             $run->refresh();
             if ($run->status !== 'cancelled') {
-                $web->fail($run, $exception, $stage);
+                $web->fail($run, $exception, $stage, $accessDiagnostic);
             }
         } finally {
             $password = null;
@@ -96,11 +99,13 @@ class ReadItacaFeImport implements ShouldQueue
         }
     }
 
-    /** Publica una pregunta i espera la resposta sense emmagatzemar la sessió WebDriver. */
+    /** Resol pel tutor destinatari o publica una pregunta si el cicle no és inequívoc. */
     private function resolveCycle(ItacaImportRun $run, string $name, array $allowed): ?string
     {
         $this->active($run);
-        $resolution = (new ItacaFeCycleResolver())->resolve($name);
+        $web = app(ItacaFeWebImportService::class);
+        $allowed = $web->cycles($web->targetForRun(Profesor::findOrFail($run->teacher_id), $run));
+        $resolution = (new ItacaFeCycleResolver())->resolveForTutor($name, $allowed);
         if ($resolution['cycle'] !== null && in_array((string) $resolution['cycle']->id, $allowed, true)) {
             return (string) $resolution['cycle']->id;
         }
@@ -112,7 +117,7 @@ class ReadItacaFeImport implements ShouldQueue
             if ($run->response !== null) {
                 $id = $run->response['cycle_id'];
                 // La tutoria es pot haver modificat mentre s'esperava la resposta.
-                if ($id !== null && !in_array($id, app(ItacaFeWebImportService::class)->cycles(Profesor::findOrFail($run->teacher_id)), true)) {
+                if ($id !== null && !in_array($id, app(ItacaFeWebImportService::class)->cycles(app(ItacaFeWebImportService::class)->targetForRun(Profesor::findOrFail($run->teacher_id), $run)), true)) {
                     throw new RuntimeException('La tutoria del cicle ha canviat.');
                 }
                 $review = $run->review ?? [];
@@ -129,6 +134,7 @@ class ReadItacaFeImport implements ShouldQueue
     private function active(ItacaImportRun $run): void
     {
         $run->refresh();
+        app(ItacaFeWebImportService::class)->targetForRun(Profesor::findOrFail($run->teacher_id), $run);
         if (in_array($run->status, ['cancelled', 'failed'], true) || $run->deadline->isPast()) {
             throw new RuntimeException('Procés aturat o caducat.');
         }

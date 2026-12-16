@@ -20,7 +20,8 @@ use Intranet\Entities\Instructor;
  * Importa estades FE ja llegides d'ITACA sense modificar el flux SAO llegat.
  *
  * Resol les fitxes locals i dona d'alta les absents quan l'origen aporta
- * les dades necessàries. La comprovació usa el mateix pla sense guardar-lo.
+ * les dades necessàries i reutilitza les FCT compatibles del mateix instructor
+ * i col·laboració. La comprovació usa el mateix pla sense guardar-lo.
  */
 final class ItacaFeImportService
 {
@@ -177,11 +178,7 @@ final class ItacaFeImportService
                     $colaboracio->save();
                 }
                 $this->stage = 'guardar_fct';
-                $fct = Fct::create([
-                    'idColaboracion' => $colaboracio->id,
-                    'idInstructor' => $instructor->dni,
-                    'asociacion' => 4,
-                ]);
+                $fct = $this->resolveFct($colaboracio, $instructor);
                 $this->stage = 'guardar_estada';
                 AlumnoFct::query()->create([
                     'idFct' => $fct->id,
@@ -231,6 +228,30 @@ final class ItacaFeImportService
             $result->detalls[$key]['motiu'] = $exception->getMessage();
             $result->addPending($exception->getMessage());
         }
+    }
+
+    /** Reutilitza la FCT compatible segons els mateixos criteris del SAO llegat. */
+    private function resolveFct(Colaboracion $colaboracio, Instructor $instructor): Fct
+    {
+        $fct = Fct::where('idColaboracion', $colaboracio->id)
+            ->where('idInstructor', $instructor->dni)
+            ->where('correoInstructor', 0)
+            ->where('asociacion', 4)
+            ->where('erasmus', 0)
+            ->orderBy('id')
+            ->first();
+        if ($fct !== null) {
+            return $fct;
+        }
+        $fct = new Fct([
+            'idColaboracion' => $colaboracio->id,
+            'idInstructor' => $instructor->dni,
+            'asociacion' => 4,
+            'erasmus' => 0,
+        ]);
+        $fct->cotutor = $colaboracio->Propietario ? $colaboracio->tutor : null;
+        $fct->save();
+        return $fct;
     }
 
     /** Construeix models nous en memòria o reutilitza fitxes locals sense modificar-les. */

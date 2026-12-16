@@ -6,7 +6,7 @@ namespace Intranet\Policies;
 
 use Intranet\Entities\ItacaImportRun;
 
-/** Protegix tant el progrés com les respostes del procés del tutor. */
+/** Protegix el procés del propietari i revalida el rol de cap en importacions delegades. */
 class ItacaImportRunPolicy
 {
     /** Requerix el mateix perfil que els esborranys. */
@@ -18,6 +18,8 @@ class ItacaImportRunPolicy
     /** Cada procés pertany exclusivament al professor autenticat. */
     public function view($user, ItacaImportRun $run): bool
     {
-        return $this->viewAny($user) && (string) $user->dni === (string) $run->teacher_id;
+        return $this->viewAny($user) && (string) $user->dni === (string) $run->teacher_id
+            && (!$run->target_teacher_id || (string) $run->target_teacher_id === (string) $user->dni
+                || (new ItacaImportDraftPolicy())->canDelegate($user));
     }
 }

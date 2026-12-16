@@ -41,7 +41,7 @@ use Intranet\Services\UI\FormBuilder;
 use Intranet\Services\UI\AppAlert as Alert;
 
 /**
- * Controlador de FCT per a alumnat.
+ * Controlador de FCT per a alumnat, amb accés a importació delegada per al cap de FCT.
  */
 class FctAlumnoController extends ModalController
 {
@@ -78,6 +78,7 @@ class FctAlumnoController extends ModalController
         return $this->alumnoFcts()->totesFcts();
     }
 
+    /** Configura les accions FCT i l’accés delegat ITACA per al cap de FCT. */
     protected function iniBotones()
     {
         $this->panel->setBoton(
@@ -189,6 +190,14 @@ class FctAlumnoController extends ModalController
             new BotonBasico(
                 "sao.post",
                 ['class' => 'btn-success download', 'roles' => config(self::ROLES_ROL_TUTOR)]
+            )
+        );
+        $this->panel->setBoton(
+            'index',
+            new BotonBasico(
+                'itaca.import',
+                ['class' => 'btn-success',
+                    'text' => __('itaca.delegated_import', [], 'ca'), 'roles' => config('roles.rol.jefe_practicas')]
             )
         );
         $this->panel->setBoton(

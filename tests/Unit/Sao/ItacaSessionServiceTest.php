@@ -34,7 +34,9 @@ class ItacaSessionServiceTest extends TestCase
         [$service] = $this->sessionDouble('rejected');
         $result = $service->diagnose('12345678Z', 'SECRET_LOGIN_PROVA', null, false, 0,
             fn () => $this->fail('No s’ha de llegir sense autenticar-se.'));
-        $this->assertSame(['status' => 'error', 'code' => 'authentication_rejected'], $result);
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('authentication_rejected', $result['code']);
+        $this->assertIsInt($result['diagnostic']['duration_ms']);
         $this->assertStringNotContainsString('SECRET_LOGIN_PROVA', json_encode($result));
     }
 
@@ -44,7 +46,9 @@ class ItacaSessionServiceTest extends TestCase
         [$service] = $this->sessionDouble('otp');
         $result = $service->diagnose('12345678Z', 'SECRET_LOGIN_PROVA', null, false, 0,
             fn () => $this->fail('No s’ha de llegir sense completar l’accés.'));
-        $this->assertSame(['status' => 'error', 'code' => 'authentication_additional_verification'], $result);
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('authentication_additional_verification', $result['code']);
+        $this->assertIsInt($result['diagnostic']['duration_ms']);
     }
 
     /** Les fallades de selectors no exposen l'excepció ni els arguments secrets. */
@@ -52,7 +56,9 @@ class ItacaSessionServiceTest extends TestCase
     {
         [$service] = $this->sessionDouble('missing');
         $result = $service->diagnose('12345678Z', 'SECRET_LOGIN_PROVA');
-        $this->assertSame(['status' => 'error', 'code' => 'authentication_form_missing'], $result);
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('authentication_form_missing', $result['code']);
+        $this->assertIsInt($result['diagnostic']['duration_ms']);
         $this->assertStringNotContainsString('SECRET_LOGIN_PROVA', json_encode($result));
     }
 
@@ -60,6 +66,42 @@ class ItacaSessionServiceTest extends TestCase
     public function test_diagnostic_manual_no_envia_contrasenya(): void
     {
         [$service] = $this->sessionDouble('manual');
+        $this->assertSame(['status' => 'ok'], $service->diagnose('manual', '', null, true));
+    }
+
+    /** L'espera automàtica és curta encara que la configuració manual siga de cinc minuts. */
+    public function test_timeout_automatic_amb_formulari_visible_no_acusa_credencials(): void
+    {
+        config(['itaca.login_wait_ms' => 300000, 'itaca.automatic_login_wait_seconds' => 900]);
+        [$service] = $this->sessionDouble('form_timeout');
+        $result = $service->diagnose('12345678Z', 'SECRET_LOGIN_PROVA', null, false, 0,
+            fn () => $this->fail('Sense autenticació no es pot llegir.'));
+        $this->assertSame('authentication_form_still_visible', $result['code']);
+        $this->assertTrue($result['diagnostic']['form_visible']);
+        $this->assertFalse($result['diagnostic']['authenticated_menu_visible']);
+        $this->assertFalse($result['diagnostic']['error_visible']);
+        $this->assertFalse($result['diagnostic']['challenge_visible']);
+        $this->assertStringNotContainsString('SECRET_LOGIN_PROVA', json_encode($result));
+    }
+
+    /** Una pantalla sense controls coneguts no es considera un accés correcte. */
+    public function test_timeout_en_pantalla_desconeguda_no_executa_lectura(): void
+    {
+        [$service] = $this->sessionDouble('unknown_timeout');
+        $result = $service->diagnose('12345678Z', 'SECRET_LOGIN_PROVA', null, false, 0,
+            fn () => $this->fail('Una pantalla desconeguda no és autenticació.'));
+        $this->assertSame('authentication_screen_unrecognized', $result['code']);
+        $this->assertFalse($result['diagnostic']['form_visible']);
+        $this->assertSame(['form_visible', 'authenticated_menu_visible', 'error_visible', 'challenge_visible', 'duration_ms'], array_keys($result['diagnostic']));
+    }
+
+    /** El mode manual conserva la configuració prèvia independent del límit automàtic. */
+    public function test_espera_manual_conserva_el_seu_limit(): void
+    {
+        config(['itaca.login_wait_ms' => 300000, 'itaca.automatic_login_wait_seconds' => 1]);
+        [$service, $driver] = $this->sessionDouble('manual');
+        $service->shouldReceive('waitForAuthentication')->once()->with($driver, 300, Mockery::type('callable'))
+            ->andReturnUsing(fn ($driver, $seconds, $condition) => $condition($driver));
         $this->assertSame(['status' => 'ok'], $service->diagnose('manual', '', null, true));
     }
 
@@ -94,11 +136,21 @@ class ItacaSessionServiceTest extends TestCase
         $problem = Mockery::mock(RemoteWebElement::class);
         $problem->shouldReceive('isDisplayed')->andReturn(true);
         $driver->shouldReceive('findElements')->andReturnUsing(function ($by) use ($outcome, $problem): array {
-            $isOtp = str_contains($by->getValue(), 'one-time-code');
-            return ($isOtp && $outcome === 'otp') || (!$isOtp && $outcome === 'rejected') ? [$problem] : [];
+            $selector = $by->getValue();
+            $visible = (str_contains($selector, 'one-time-code') && $outcome === 'otp')
+                || (str_contains($selector, '.ui-messages-error') && $outcome === 'rejected')
+                || (str_contains($selector, 'form1:j_username') && $outcome === 'form_timeout');
+            return $visible ? [$problem] : [];
         });
         $service = Mockery::mock(ItacaSessionService::class)->makePartial()->shouldAllowMockingProtectedMethods();
         $service->shouldReceive('createDriver')->once()->andReturn($driver);
+        if (in_array($outcome, ['form_timeout', 'unknown_timeout'], true)) {
+            $service->shouldReceive('waitForAuthentication')->once()->with($driver, 45, Mockery::type('callable'))
+                ->andReturnUsing(function ($driver, $seconds, $condition): void {
+                    $this->assertFalse($condition($driver));
+                    throw new \Facebook\WebDriver\Exception\TimeoutException('SECRET_LOGIN_PROVA');
+                });
+        }
         return [$service, $driver];
     }
 }

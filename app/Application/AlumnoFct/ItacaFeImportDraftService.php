@@ -8,11 +8,11 @@ use Illuminate\Support\Str;
 use Intranet\Entities\ItacaImportDraft;
 use RuntimeException;
 
-/** Guarda lectures completes i estats orientatius; la BD definitiva mana en reprendre. */
+/** Guarda lectures del propietari amb destinatari opcional; la BD definitiva mana en reprendre. */
 final class ItacaFeImportDraftService
 {
-    /** Crea un esborrany abans de qualsevol confirmació o alta de fitxes. */
-    public function create(string $teacherId, array $records): ItacaImportDraft
+    /** Crea un esborrany del propietari, amb tutor destinatari opcional, abans de qualsevol alta. */
+    public function create(string $teacherId, array $records, ?string $targetTeacherId = null): ItacaImportDraft
     {
         $states = [];
         foreach ($records as $record) {
@@ -24,6 +24,7 @@ final class ItacaFeImportDraftService
             'id' => (string) Str::uuid(), 'teacher_id' => $teacherId,
             'payload' => ['version' => 1, 'records' => array_map(fn ($record) => $record->toDraft(), $records)],
             'states' => $states,
+            ...($targetTeacherId === null ? [] : ['target_teacher_id' => $targetTeacherId]),
         ]);
     }
 

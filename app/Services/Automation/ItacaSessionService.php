@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Intranet\Services\Automation;
 
 use Facebook\WebDriver\Exception\NoSuchElementException;
+use Facebook\WebDriver\Exception\TimeoutException;
 use Facebook\WebDriver\Remote\DesiredCapabilities;
 use Facebook\WebDriver\Remote\RemoteWebDriver;
 use Facebook\WebDriver\WebDriverBy;
@@ -20,10 +21,13 @@ class ItacaSessionService
      *
      * @param callable(string): void|null $onStatus
      * @param callable(RemoteWebDriver): void|null $onAuthenticated
-     * @return array{status: string, code?: string}
+     * @return array{status: string, code?: string, diagnostic?: array<string, bool|int|null>}
      */
     public function diagnose(string $username, #[\SensitiveParameter] string $password, ?callable $onStatus = null, bool $manual = false, int $inspectSeconds = 0, ?callable $onAuthenticated = null): array
     {
+        $started = microtime(true);
+        $observations = ['form_visible' => null, 'authenticated_menu_visible' => null,
+            'error_visible' => null, 'challenge_visible' => null];
         $driver = null;
         $stage = 'selenium_unavailable';
         try {
@@ -51,22 +55,41 @@ class ItacaSessionService
                 WebDriverBy::xpath("//a[contains(normalize-space(.), 'Gestión')]")
             );
             $authenticated = $visible->getApply();
-            $seconds = max(1, min(600, (int) config('itaca.login_wait_ms', 300000) / 1000));
-            (new WebDriverWait($driver, $seconds, 500))->until(function ($driver) use ($manual, $authenticated, &$failure) {
-                try {
-                    if ($authenticated($driver)) {
-                        return true;
+            $seconds = $manual
+                ? max(1, min(600, (int) config('itaca.login_wait_ms', 300000) / 1000))
+                : max(1, min(45, (int) config('itaca.automatic_login_wait_seconds', 45)));
+            try {
+                $this->waitForAuthentication($driver, (int) $seconds, function ($driver) use ($manual, $authenticated, &$failure, &$observations) {
+                    try {
+                        if ($authenticated($driver)) {
+                            $observations['authenticated_menu_visible'] = true;
+                            return true;
+                        }
+                    } catch (NoSuchElementException) {
+                        // Encara no s'ha arribat a la pantalla autenticada.
                     }
-                } catch (NoSuchElementException) {
-                    // Encara no s'ha arribat a la pantalla autenticada.
-                }
+                    $observations['authenticated_menu_visible'] = false;
+                    if (!$manual) {
+                        $observations['form_visible'] = $this->hasVisible($driver, 'input[id="form1:j_username"],input[id="form1:j_password"]');
+                        $observations['challenge_visible'] = $this->hasVisible($driver, 'input[autocomplete="one-time-code"],input[name*="otp"],input[id*="otp"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]');
+                        $observations['error_visible'] = $this->hasVisible($driver, '.ui-messages-error,.ui-message-error,.rich-messages-error,.rich-message-error,.alert-danger,[role="alert"][aria-live="assertive"]');
+                        $failure = $observations['challenge_visible'] ? 'authentication_additional_verification'
+                            : ($observations['error_visible'] ? 'authentication_rejected' : null);
+                    }
+                    return $failure !== null;
+                });
+            } catch (TimeoutException $exception) {
                 if (!$manual) {
-                    $failure = $this->authenticationProblem($driver);
+                    $stage = match ($observations['form_visible']) {
+                        true => 'authentication_form_still_visible',
+                        false => 'authentication_screen_unrecognized',
+                        default => 'authentication_timeout',
+                    };
                 }
-                return $failure !== null;
-            });
+                throw $exception;
+            }
             if ($failure !== null) {
-                return ['status' => 'error', 'code' => $failure];
+                return $this->failure($failure, $observations, $started);
             }
             if ($onAuthenticated !== null) {
                 $stage = 'reading_failed';
@@ -84,7 +107,7 @@ class ItacaSessionService
             }
             return ['status' => 'ok'];
         } catch (Throwable) {
-            return ['status' => 'error', 'code' => $stage];
+            return $this->failure($stage, $observations, $started);
         } finally {
             $password = '';
             if ($driver !== null) {
@@ -105,19 +128,28 @@ class ItacaSessionService
         return RemoteWebDriver::create($url, DesiredCapabilities::firefox(), 10000, 30000);
     }
 
-    /** Detecta errors visibles o un pas addicional sense llegir ni registrar dades del formulari. */
-    private function authenticationProblem(RemoteWebDriver $driver): ?string
+    /** Espera amb límit explícit; la frontera permet simular timeouts sense esperes reals. */
+    protected function waitForAuthentication(RemoteWebDriver $driver, int $seconds, callable $condition): void
     {
-        foreach ([
-            'authentication_additional_verification' => 'input[autocomplete="one-time-code"],input[name*="otp"],input[id*="otp"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]',
-            'authentication_rejected' => '.ui-messages-error,.ui-message-error,.alert-danger,[role="alert"][aria-live="assertive"]',
-        ] as $code => $selector) {
-            foreach ($driver->findElements(WebDriverBy::cssSelector($selector)) as $element) {
-                if ($element->isDisplayed()) {
-                    return $code;
-                }
+        (new WebDriverWait($driver, $seconds, 500))->until($condition);
+    }
+
+    /** Consulta només la visibilitat dels controls, sense llegir valors ni text del proveïdor. */
+    private function hasVisible(RemoteWebDriver $driver, string $selector): bool
+    {
+        foreach ($driver->findElements(WebDriverBy::cssSelector($selector)) as $element) {
+            if ($element->isDisplayed()) {
+                return true;
             }
         }
-        return null;
+        return false;
+    }
+
+    /** Retorna únicament observacions permeses i duració, sense excepcions ni contingut de pantalla. */
+    private function failure(string $code, array $observations, float $started): array
+    {
+        return ['status' => 'error', 'code' => $code, 'diagnostic' => $observations + [
+            'duration_ms' => max(0, (int) round((microtime(true) - $started) * 1000)),
+        ]];
     }
 }

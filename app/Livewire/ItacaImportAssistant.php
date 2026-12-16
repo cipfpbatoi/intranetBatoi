@@ -37,6 +37,9 @@ class ItacaImportAssistant extends Component
     /** Selecció de centre limitada als candidats del servidor. */
     public string $centreId = '';
 
+    /** DNI destinatari per a la previsualització; el POST el revalida. */
+    public string $targetTeacherId = '';
+
     /** Comprova l'accés també en la càrrega inicial. */
     public function mount(): void
     {
@@ -140,10 +143,32 @@ class ItacaImportAssistant extends Component
             unset($detail['decisio']);
             $entries[$entry['key']] = $detail;
         }
-        $cycleOptions = Ciclo::whereIn('id', $web->cycles($user))->orderBy('ciclo')->get();
+        $target = $run === null ? null : $web->targetForRun($user, $run);
+        $canDelegate = (new \Intranet\Policies\ItacaImportDraftPolicy())->canDelegate($user);
+        $previewTarget = null;
+        if ($canDelegate && trim($this->targetTeacherId) !== '') {
+            try {
+                $previewTarget = $web->target($user, $this->targetTeacherId);
+            } catch (ValidationException | AuthorizationException $exception) {
+                // La validació definitiva del POST mostra el motiu abans d'encuar.
+            }
+        }
+        $cycleOptions = Ciclo::whereIn('id', $target === null ? [] : $web->cycles($target))->orderBy('ciclo')->get();
         $drafts = Schema::hasTable('itaca_import_drafts') ? app(ItacaFeImportDraftService::class)->summaries((string) $user->dni) : [];
+        $columns = ['id', 'teacher_id'];
+        if (Schema::hasColumn('itaca_import_drafts', 'target_teacher_id')) {
+            $columns[] = 'target_teacher_id';
+        }
+        $metadata = $drafts === [] ? collect() : ItacaImportDraft::whereIn('id', array_column($drafts, 0))->get($columns)->keyBy('id');
+        $drafts = array_values(array_filter($drafts, fn ($summary) => isset($metadata[$summary[0]]) && $user->can('view', $metadata[$summary[0]])));
+        foreach ($drafts as &$summary) {
+            $draft = $metadata[$summary[0]];
+            $recipient = Profesor::find($draft->target_teacher_id ?: $draft->teacher_id);
+            $summary[] = $recipient?->fullName ?: ($draft->target_teacher_id ?: $draft->teacher_id);
+        }
+        unset($summary);
         $question = $run?->status === 'cycle' && $run->response === null ? $run->question : ($review['cycle_questions'][0] ?? null);
-        return view('livewire.itaca-import-assistant', compact('run', 'review', 'entries', 'cycleOptions', 'drafts', 'question'));
+        return view('livewire.itaca-import-assistant', compact('run', 'review', 'entries', 'cycleOptions', 'drafts', 'question', 'target', 'canDelegate', 'previewTarget'));
     }
 
     /** La identitat sempre prové de la sessió, mai d'un camp del formulari. */

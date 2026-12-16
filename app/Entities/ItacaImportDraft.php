@@ -6,7 +6,7 @@ namespace Intranet\Entities;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** Lectura ITACA privada vinculada al professor, sense aprovacions reutilitzables. */
+/** Lectura ITACA privada del propietari amb tutor destinatari opcional i sense aprovacions reutilitzables. */
 class ItacaImportDraft extends Model
 {
     /** Taula exclusiva d'esborranys d'importació. */
@@ -19,11 +19,11 @@ class ItacaImportDraft extends Model
     protected $keyType = 'string';
 
     /** Camps controlats pel servei d'esborranys. */
-    protected $fillable = ['id', 'teacher_id', 'payload', 'states'];
+    protected $fillable = ['id', 'teacher_id', 'target_teacher_id', 'payload', 'states'];
 
     /** JSON de dades permeses i estats per clau idempotent. */
     protected $casts = ['payload' => 'array', 'states' => 'array'];
 
     /** Evita exposar la lectura en serialitzacions de model. */
-    protected $hidden = ['payload', 'teacher_id'];
+    protected $hidden = ['payload', 'teacher_id', 'target_teacher_id'];
 }

@@ -34,12 +34,14 @@ class ItacaFePreflightTest extends TestCase
                 'puestos', 'estado', 'created_at', 'updated_at'],
             'alumno_fcts' => ['id', 'itacaImportKey', 'idSao', 'idFct', 'idAlumno', 'idProfesor',
                 'desde', 'hasta', 'horas', 'autorizacion'],
-            'fcts' => ['id', 'idColaboracion', 'idInstructor', 'asociacion'],
+            'fcts' => ['id', 'idColaboracion', 'idInstructor', 'asociacion', 'correoInstructor', 'erasmus', 'cotutor'],
         ] as $table => $columns) {
             Schema::create($table, function (Blueprint $schema) use ($columns): void {
                 foreach ($columns as $column) {
                     if ($column === 'id') {
                         $schema->increments('id');
+                    } elseif (in_array($column, ['correoInstructor', 'erasmus'], true)) {
+                        $schema->boolean($column)->default(false);
                     } else {
                         $schema->string($column)->nullable();
                     }
@@ -50,6 +52,7 @@ class ItacaFePreflightTest extends TestCase
         \Illuminate\Support\Facades\Event::fake([
             \Intranet\Events\ActivityReport::class, \Intranet\Events\FctCreated::class,
         ]);
+        Schema::create('profesores', fn (Blueprint $table) => $table->string('dni'));
         DB::table('alumnos')->insert(['nia' => '12345678', 'nombre' => 'Alumna', 'apellido1' => 'De', 'apellido2' => 'Proves']);
         DB::table('ciclos')->insert(['id' => '1', 'ciclo' => 'Cicle de proves']);
         DB::table('empresas')->insert(['id' => '2', 'cif' => 'B12345678']);
@@ -135,7 +138,7 @@ class ItacaFePreflightTest extends TestCase
         $this->assertDatabaseHas('centros', ['itacaCode' => 'CT-001', 'idSao' => null]);
         $this->assertDatabaseHas('alumno_fcts', ['autorizacion' => '0', 'idSao' => null]);
         $this->assertSame(2, $service->import($record, '12345678A')->existents);
-        $this->assertDatabaseCount('fcts', 2);
+        $this->assertDatabaseCount('fcts', 1);
         $this->assertDatabaseCount('alumno_fcts', 2);
     }
 
@@ -551,6 +554,91 @@ class ItacaFePreflightTest extends TestCase
             ['alumnat', 'cicle', 'empresa', 'centre', 'instructor'],
             array_map(fn ($table) => [$table], ['alumnos', 'ciclos', 'empresas', 'centros', 'instructores'])
         );
+    }
+
+    /** Diversos alumnes i períodes compartixen la FCT compatible de menor ID sense modificar-la. */
+    public function test_reutilitza_fct_compatible_per_a_alumnes_i_periodes_distints(): void
+    {
+        $base = ['idColaboracion' => 4, 'idInstructor' => '12345678Z', 'asociacion' => 4,
+            'correoInstructor' => 0, 'erasmus' => 0, 'cotutor' => 'TITULAR'];
+        DB::table('fcts')->insert([['id' => 20] + $base, ['id' => 10] + $base]);
+        $before = DB::table('fcts')->orderBy('id')->get()->toArray();
+        $service = new ItacaFeImportService();
+        $record = $this->record();
+        $preview = $service->preview($record);
+        $this->assertSame(2, $preview->importables);
+        $this->assertDatabaseCount('alumno_fcts', 0);
+        $this->assertEquals($before, DB::table('fcts')->orderBy('id')->get()->toArray());
+        $this->assertSame(2, $service->import($record, 'PROFESSOR')->creades);
+        DB::table('alumnos')->insert(['nia' => '87654321', 'nombre' => 'Segon alumne']);
+        $second = ItacaFctImportRecord::fromDraft(array_replace($record->toDraft(), ['nia' => '87654321']));
+        $this->assertSame(2, $service->import($second, 'ALTRE')->creades);
+        $this->assertSame(['10'], array_map('strval', DB::table('alumno_fcts')->distinct()->pluck('idFct')->all()));
+        $this->assertDatabaseCount('alumno_fcts', 4);
+        $this->assertEquals($before, DB::table('fcts')->orderBy('id')->get()->toArray());
+        $this->assertSame(2, $service->import($record, 'PROFESSOR')->existents);
+        $this->assertDatabaseCount('alumno_fcts', 4);
+        $this->assertDatabaseCount('fcts', 2);
+    }
+
+    /** Crea una sola FCT compartida i inicialitza el cotutor com en SAO. */
+    public function test_fct_nova_es_reutilitza_i_rep_cotutor_del_propietari(): void
+    {
+        DB::table('profesores')->insert(['dni' => 'TITULAR']);
+        DB::table('colaboraciones')->where('id', 4)->update(['tutor' => 'TITULAR']);
+        $service = new ItacaFeImportService();
+        $this->assertSame(2, $service->import($this->record(), 'IMPORTADOR')->creades);
+        $this->assertDatabaseCount('fcts', 1);
+        $this->assertDatabaseCount('alumno_fcts', 2);
+        $this->assertDatabaseHas('fcts', ['idColaboracion' => 4, 'idInstructor' => '12345678Z',
+            'asociacion' => 4, 'erasmus' => 0, 'correoInstructor' => 0, 'cotutor' => 'TITULAR']);
+        $this->assertSame(1, DB::table('alumno_fcts')->distinct()->count('idFct'));
+        $this->assertDatabaseHas('alumno_fcts', ['idProfesor' => 'IMPORTADOR']);
+    }
+
+    /** Cada criteri del SAO impedix reutilitzar una FCT incompatible. */
+    #[DataProvider('incompatibleFct')]
+    public function test_no_reutilitza_fct_incompatible(array $changes): void
+    {
+        $original = array_replace(['id' => 10, 'idColaboracion' => 4, 'idInstructor' => '12345678Z',
+            'asociacion' => 4, 'erasmus' => 0, 'correoInstructor' => 0, 'cotutor' => 'ANTIC'], $changes);
+        DB::table('fcts')->insert($original);
+        $result = (new ItacaFeImportService())->import($this->record(), 'PROFESSOR');
+        $this->assertSame(2, $result->creades);
+        $this->assertDatabaseCount('fcts', 2);
+        $this->assertDatabaseCount('alumno_fcts', 2);
+        $this->assertFalse(DB::table('alumno_fcts')->where('idFct', 10)->exists());
+        $this->assertSame(1, DB::table('alumno_fcts')->distinct()->count('idFct'));
+        $this->assertDatabaseHas('fcts', $original);
+    }
+
+    /** Combinacions que diferixen en un dels cinc criteris de compatibilitat. */
+    public static function incompatibleFct(): array
+    {
+        return [
+            'col·laboració' => [['idColaboracion' => 999]],
+            'instructor' => [['idInstructor' => 'ALTRE']],
+            'associació' => [['asociacion' => 1]],
+            'erasmus' => [['erasmus' => 1]],
+            'correu enviat' => [['correoInstructor' => 1]],
+        ];
+    }
+
+    /** Un error en guardar l'estada no altera la FCT reutilitzada ni en crea una altra. */
+    public function test_rollback_conserva_fct_reutilitzada(): void
+    {
+        DB::table('fcts')->insert(['id' => 10, 'idColaboracion' => 4, 'idInstructor' => '12345678Z',
+            'asociacion' => 4, 'cotutor' => 'ANTIC']);
+        $before = DB::table('fcts')->first();
+        DB::statement("CREATE TRIGGER reject_reuse BEFORE INSERT ON alumno_fcts BEGIN SELECT RAISE(ABORT, 'Error de prova'); END");
+        try {
+            (new ItacaFeImportService())->import($this->record(), 'PROFESSOR');
+            $this->fail('Cal propagar la fallada de persistència.');
+        } catch (\Illuminate\Database\QueryException) {
+            $this->assertDatabaseCount('fcts', 1);
+            $this->assertDatabaseCount('alumno_fcts', 0);
+            $this->assertEquals($before, DB::table('fcts')->first());
+        }
     }
 
     /** Retorna una FE amb dos períodes distingibles i dades fictícies. */

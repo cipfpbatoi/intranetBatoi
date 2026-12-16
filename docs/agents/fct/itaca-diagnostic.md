@@ -110,3 +110,10 @@ formulari inesperat, servei Selenium no disponible i timeout d'accés. En estos
 casos no es considera la lectura completa ni s'importen dades. Les proves
 simulen el navegador; una verificació real requerix que el tutor introduïsca
 la seua contrasenya en la interfície.
+
+### Diagnòstic d'accés automàtic
+
+- `ITACA_AUTOMATIC_LOGIN_WAIT_SECONDS` controla l'espera després del clic d'accés automàtic, entre 1 i 45 segons (45 per defecte). `ITACA_LOGIN_WAIT_MS` continua controlant únicament l'espera manual, fins a deu minuts. La càrrega inicial de pàgina i les ordres WebDriver tenen límits propis i poden afegir temps al total.
+- El timeout automàtic distingix el formulari encara visible d'una pantalla no reconeguda. Cap dels dos resultats prova una contrasenya incorrecta. Un error visible o un repte addicional es notifiquen quan es detecten, sense esperar el límit complet. No es fan reintents d'accés.
+- La referència d'error del procés web es vincula en el log amb `authentication`: duració en mil·lisegons i booleans de visibilitat del formulari, menú autenticat, error i repte. Un valor nul indica que no s'ha pogut observar el control. El servei no retorna ni registra HTML, captures, text lliure del proveïdor, URL, valors de controls o credencials. El receptor del diagnòstic filtra de nou els camps i els tipus permesos.
+- Després d'actualitzar, cal recarregar la configuració de l'entorn i reiniciar el worker dedicat. Un intent anterior amb timeout no permet reconstruir retrospectivament la pantalla que es va tancar: cal un intent nou iniciat pel professor en la interfície.
