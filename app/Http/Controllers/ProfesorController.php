@@ -4,6 +4,7 @@ namespace Intranet\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Storage;
@@ -217,30 +218,23 @@ use Autorizacion,
         return $this->grid($this->profesores()->byGrupo($grupo));
     }
     
+    /**
+     * Guarda el perfil i permet a Direcció llevar la vinculació de substitució.
+     *
+     * @param Request $request
+     * @param int|string $id
+     * @return \Illuminate\Http\RedirectResponse
+     */
     public function update(Request $request, $id)
     {
         $this->validate($request, (new ProfesorUpdateRequest())->rules());
         $new = $this->profesores()->findOrFail((string) $id);
         $this->authorize('update', $new);
+        if ($request->boolean('remove_substitution') && Gate::allows('removeSubstitution', $new)) {
+            $new->sustituye_a = ' ';
+        }
         parent::update($request, $new);
         return back();
-    }
-
-    /**
-     * Elimina només la vinculació de substitució, sense donar de baixa el professor.
-     *
-     * @param string $profesor
-     * @return \Illuminate\Http\JsonResponse
-     */
-    public function removeSubstitution(string $profesor)
-    {
-        $record = $this->profesores()->findOrFail($profesor);
-        $this->authorize('removeSubstitution', $record);
-
-        $record->sustituye_a = ' ';
-        $record->save();
-
-        return response()->json(['message' => __('perfil.substitution_removed')]);
     }
 
     public function miApiToken()

@@ -2,17 +2,15 @@
 @if ($profesor instanceof \Intranet\Entities\Profesor && trim((string) $profesor->sustituye_a) !== '')
     @can('removeSubstitution', $profesor)
         @if ($vinculat = $profesor->substituit)
-            <div class="mt-3" data-remove-substitution>
-                <div data-substitution-details>
+            <div class="form-group">
+                <div class="col-md-6 offset-md-3">
                     <p>{{ __('perfil.substitutes_teacher') }} <strong>{{ $vinculat->fullName }}</strong></p>
-                    <button type="button" class="btn btn-warning"
-                            data-url="{{ route('profesor.substitution.destroy', $profesor->dni) }}"
-                            data-token="{{ csrf_token() }}"
-                            data-error="{{ __('perfil.substitution_error') }}">
+                    <label>
+                        <input type="checkbox" name="remove_substitution" value="1"
+                               @checked(old('remove_substitution') == '1')>
                         {{ __('perfil.remove_substitution') }}
-                    </button>
+                    </label>
                 </div>
-                <p class="mt-2" role="status" aria-live="polite" data-substitution-status></p>
             </div>
         @endif
     @endcan

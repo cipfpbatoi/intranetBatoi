@@ -4,6 +4,4 @@ suites:
   feature:
     - tests/Feature/PerfilControllerTest.php
     - tests/Feature/ProfesorSubstitutionFeatureTest.php
-  javascript:
-    - tests/javascript/profesor-substitution.test.js
   browser: []

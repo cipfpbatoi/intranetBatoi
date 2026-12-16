@@ -13,9 +13,10 @@ professorat i alumnat.
 - Només Direcció pot llevar la vinculació de substitució d'un professor des del perfil.
 - Llevar la vinculació buida `sustituye_a` segons la convenció llegada, sense donar
   de baixa el professor ni modificar dates, horaris o altres assignacions.
-- La desvinculació és una acció AJAX independent del desament del formulari.
+- La desvinculació s'aplica en guardar el formulari de perfil, només si Direcció
+  marca la casella «Llevar vinculació de substitució».
 - El perfil mostra «Substitueix a:» amb el nom i cognoms del professor vinculat.
-- El control de desvinculació només es mostra a Direcció si `sustituye_a` apunta
+- La casella de desvinculació només es mostra a Direcció si `sustituye_a` apunta
   a un professor existent; un valor buit o una referència inexistent no el mostra.
 
 ## Escenaris
@@ -58,44 +59,50 @@ professorat i alumnat.
 
 **And** el logout d'alumnat continua funcionant pel seu flux separat.
 
-### ✅ Direcció lleva una vinculació de substitució sense reenviar el formulari
+### ✅ Direcció lleva una vinculació de substitució en guardar el formulari
 
 **Given** una persona de Direcció que edita el perfil d'un professor substitut
 
-**When** prem «Llevar vinculació de substitució»
+**When** marca «Llevar vinculació de substitució» i prem «Guardar»
 
-**Then** s'elimina únicament la vinculació amb el professor substituït mitjançant una petició AJAX amb CSRF
+**Then** es buida la vinculació amb el professor substituït i es guarden els altres camps editables del formulari
 
 **And** es conserva l'estat actiu, les dates de baixa i les assignacions del professor
 
-**And** la pàgina no es recarrega ni s'envien els canvis pendents dels altres camps.
+**And** s'utilitza el flux ordinari de desament del perfil, sense petició AJAX separada.
+
+### ✅ Guardar sense marcar la casella conserva la vinculació
+
+**Given** una persona de Direcció que edita el perfil d'un professor substitut
+
+**When** guarda sense marcar la casella de desvinculació
+
+**Then** es conserva la vinculació i es guarden els altres canvis del perfil.
 
 ### ✅ La desvinculació està reservada a Direcció
 
 **Given** una persona sense rol de Direcció, inclosa Administració sense este rol
 
-**When** consulta el control del perfil o intenta executar directament la petició
+**When** consulta el perfil o envia manualment el camp de desvinculació en guardar
 
-**Then** no veu el botó i el servidor denega l'acció sense alterar la vinculació.
+**Then** no veu la casella i el servidor conserva la vinculació
 
-### ✅ El botó només apareix per a professorat amb vinculació
+**And** Administració pot guardar els altres camps segons els permisos d'edició existents.
+
+### ✅ La casella només apareix per a professorat amb vinculació
 
 **Given** una persona de Direcció
 
 **When** edita un perfil d'alumnat o d'un professor sense vinculació de substitució, incloses les referències a professorat inexistent
 
-**Then** no es mostra el botó de desvinculació.
+**Then** no es mostra la casella de desvinculació.
 
-**But** si el professor vinculat existix, es mostra «Substitueix a:» amb el seu nom i cognoms i el botó per llevar la vinculació.
+**But** si el professor vinculat existix, es mostra «Substitueix a:» amb el seu nom i cognoms i la casella dins del formulari que envia «Guardar».
 
-### ✅ El botó informa del resultat i permet reintentar un error
+### ✅ Una validació fallida no lleva la vinculació
 
-**Given** una desvinculació en curs
+**Given** una persona de Direcció que marca la casella de desvinculació
 
-**When** encara no ha acabat la petició AJAX
+**When** guarda el formulari amb dades que no superen la validació
 
-**Then** el botó està desactivat per evitar peticions duplicades
-
-**And** si acaba correctament, el nom del professor vinculat i el botó es retiren de la pantalla i es mostra la confirmació
-
-**But** si falla, es mostra un error i el botó torna a estar disponible per reintentar.
+**Then** es mostra l'error de validació i es conserva la vinculació emmagatzemada.

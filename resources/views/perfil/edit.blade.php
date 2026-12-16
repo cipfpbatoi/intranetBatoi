@@ -3,8 +3,7 @@
     $hasCustomScript = file_exists(public_path($modeloCreateScript));
 @endphp
  <x-layouts.app :title="__('Perfil d\'usuari')">
-    {{ $formulario->render('put', 'perfil.partials.roles') }}
-    @include('perfil.partials.substitution')
+    {{ $formulario->render('put', 'perfil.partials.edit-fields') }}
     @push('scripts')
         @if ($hasCustomScript)
             <script src="{{ asset($modeloCreateScript) }}" defer></script>
