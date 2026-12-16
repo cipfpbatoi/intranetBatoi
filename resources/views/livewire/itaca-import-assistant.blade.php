@@ -28,6 +28,10 @@
     @if($run)
         <p>{{ $t('target') }}: <strong>{{ $target->fullName ?: $target->dni }}</strong></p>
         <div class="alert alert-info" role="status">{{ $t('status.'.$run->status) }}</div>
+        @if($run->status === 'awaiting_tutor' && $run->stage === 'notification_pending')
+            <p class="text-warning">{{ $t('notification_pending') }}</p>
+            <button type="button" class="btn btn-primary" wire:click="notifyTutor" wire:loading.attr="disabled">{{ $t('retry_notification') }}</button>
+        @endif
         @if(in_array($run->status, ['queued','login','reading','cycle']))
             <p>{{ $t('login') }}</p>
             <button type="button" class="btn btn-outline-danger" wire:click="cancel" wire:loading.attr="disabled">{{ $t('cancel') }}</button>
@@ -38,7 +42,7 @@
             @endif
             <p class="text-danger">{{ $t('reference') }}: {{ $run->error_reference }}</p>
         @endif
-        @if($question && in_array($run->status, ['ready','cycle']))
+        @if($question && ($canReview || $run->status === 'cycle') && in_array($run->status, ['ready','cycle']))
             <div class="card my-3" wire:key="question-{{ $token }}">
                 <div class="card-body">
                     <h2 class="h5">{{ $t('cycle') }}</h2>
@@ -62,7 +66,7 @@
                 @foreach($counts as $state => $count)<span><strong>{{ $t('states.'.$state) }}:</strong> {{ $count }}</span>@endforeach
             </div>
         @endif
-        @if($run->status === 'ready' && !$question)
+        @if($canReview && $run->status === 'ready' && !$question)
             <p>{{ $t('stop_help') }}</p>
             @foreach($entries as $key => $detail)
                 @php($state = $review['states'][$key] ?? 'pendent')
@@ -116,8 +120,12 @@
     <table class="table table-sm"><thead><tr><th>ID</th><th>{{ $t('read_at') }}</th><th>{{ $t('placements') }}</th><th>{{ $t('imported_existing') }}</th><th>{{ $t('skipped') }}</th><th>{{ $t('pending') }}</th><th>{{ $t('target') }}</th><th>{{ $t('actions') }}</th></tr></thead><tbody>
         @foreach($drafts as $draft)
             <tr wire:key="draft-{{ $draft[0] }}">@foreach($draft as $value)<td>{{ $value }}</td>@endforeach
-                <td><button type="button" class="btn btn-sm btn-primary" wire:click="resume('{{ $draft[0] }}')" wire:loading.attr="disabled">{{ $t('resume') }}</button>
-                <button type="button" class="btn btn-sm btn-outline-danger" wire:click="askDelete('{{ $draft[0] }}')" wire:loading.attr="disabled">{{ $t('delete') }}</button></td>
+                <td>@can('confirm', $metadata[$draft[0]])
+                    <button type="button" class="btn btn-sm btn-primary" wire:click="resume('{{ $draft[0] }}')" wire:loading.attr="disabled">{{ $t('resume') }}</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" wire:click="askDelete('{{ $draft[0] }}')" wire:loading.attr="disabled">{{ $t('delete') }}</button>
+                @else
+                    {{ $t('status.awaiting_tutor') }}
+                @endcan</td>
             </tr>
         @endforeach
     </tbody></table>

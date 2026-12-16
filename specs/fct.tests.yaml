@@ -9,4 +9,7 @@ suites:
     - tests/Feature/EmpresaGerentNifMigrationTest.php
     - tests/Feature/FctAlumnosPartialFeatureTest.php
     - tests/Feature/FctStatsViewTest.php
+    - tests/Feature/ItacaFeWebImportTest.php
+  unit:
+    - tests/Unit/Sao/ItacaSessionServiceTest.php
   browser: []

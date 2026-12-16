@@ -83,7 +83,11 @@ class ReadItacaFeImport implements ShouldQueue
             }
             $draft = $drafts->create((string) $user->dni, $reading['records'], (string) $target->dni);
             $run->update(['draft_id' => $draft->id, 'status' => 'ready', 'question' => null, 'response' => null]);
-            $web->prepare($user, $run);
+            if ((string) $target->dni === (string) $user->dni) {
+                $web->prepare($user, $run);
+            } else {
+                $web->handoff($user, $run);
+            }
         } catch (Throwable $exception) {
             $run->refresh();
             if ($run->status !== 'cancelled') {

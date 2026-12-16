@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'notification_ready' => 'Tens una lectura d’ITACA pendent. Revisa i confirma la importació de les teues estades des de la intranet.',
+    'notification_pending' => 'La lectura està guardada, però no s’ha pogut enviar l’avís al tutor.',
+    'retry_notification' => 'Reintenta l’avís al tutor',
     'target_dni' => 'DNI del professor destinatari',
     'target' => 'Professor destinatari',
     'target_help' => 'Deixa el DNI buit per importar la teua formació. Per importar per a un altre professor, indica el seu DNI i usa la teua contrasenya ITACA.',
@@ -53,6 +56,7 @@ return [
     'reference' => 'Referència de diagnòstic',
     'read_at' => 'Data de lectura',
     'status' => [
+        'awaiting_tutor' => 'Lectura guardada; pendent de revisió i confirmació del tutor destinatari.',
         'queued' => 'Lectura en espera', 'login' => 'Connectant amb ITACA',
         'reading' => 'Llegint les formacions', 'cycle' => 'Esperant la selecció del cicle',
         'ready' => 'Lectura preparada per revisar', 'stopped' => 'Lot aturat; pots reprendre l’esborrany',

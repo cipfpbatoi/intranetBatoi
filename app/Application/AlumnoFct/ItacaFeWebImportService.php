@@ -181,13 +181,50 @@ class ItacaFeWebImportService
     {
         $this->checkSchema();
         $draft = ItacaImportDraft::findOrFail($draftId);
-        Gate::forUser($user)->authorize('view', $draft);
+        Gate::forUser($user)->authorize('confirm', $draft);
         $run = ItacaImportRun::create([
             'id' => (string) Str::uuid(), 'teacher_id' => $user->dni, 'target_teacher_id' => $draft->target_teacher_id ?: $draft->teacher_id, 'draft_id' => $draft->id,
             'status' => 'ready', 'stage' => 'review',
         ]);
         $this->prepare($user, $run);
         return $run->fresh();
+    }
+
+    /** Deixa la lectura al tutor i permet reintentar l'avís sense repetir ITACA. */
+    public function handoff(Profesor $user, ItacaImportRun $run): void
+    {
+        $target = $this->targetForRun($user, $run);
+        $this->check((string) $target->dni !== (string) $user->dni && $run->draft_id !== null,
+            'No hi ha cap lectura delegada completa.');
+        $this->check(in_array($run->status, ['ready', 'awaiting_tutor'], true), 'La lectura encara no està disponible.');
+        $run->update(['status' => 'awaiting_tutor', 'stage' => 'awaiting_tutor', 'review' => null,
+            'question' => null, 'response' => null]);
+        try {
+            DB::transaction(function () use ($run, $target): void {
+                $draft = ItacaImportDraft::whereKey($run->draft_id)->lockForUpdate()->firstOrFail();
+                if ($draft->tutor_notified_at !== null) {
+                    return;
+                }
+                app(\Intranet\Services\Notifications\NotificationService::class)->send(
+                    (string) $target->dni,
+                    __('itaca.notification_ready', [], 'ca'),
+                    route('itaca.import.index', ['draft' => $draft->id]),
+                    'Importació ITACA'
+                );
+                $draft->update(['tutor_notified_at' => now()]);
+            });
+            $run->update(['error_reference' => null]);
+        } catch (Throwable $exception) {
+            $run->update(['stage' => 'notification_pending',
+                'error_reference' => $this->diagnostic($exception, 'notificacio_tutor')]);
+        }
+    }
+
+    /** Impedix decisions del cap sobre la revisió destinada a un altre tutor. */
+    private function authorizeReview(Profesor $user, ItacaImportRun $run): void
+    {
+        abort_unless((string) $user->dni === (string) ($run->target_teacher_id ?: $run->teacher_id), 403);
+        Gate::forUser($user)->authorize('confirm', ItacaImportDraft::findOrFail($run->draft_id));
     }
 
     /** Respon una pregunta de cicle exactament una vegada i només amb un destí autoritzat. */
@@ -208,6 +245,7 @@ class ItacaFeWebImportService
                 $run->save();
                 return;
             }
+            $this->authorizeReview($user, $run);
             $review = $this->reviewToken($run, $token);
             $question = $review['cycle_questions'][0] ?? null;
             $this->check($question !== null, 'No hi ha cap pregunta de cicle pendent.');
@@ -226,6 +264,7 @@ class ItacaFeWebImportService
         DB::transaction(function () use ($user, $id, $token, $key, $centreId): void {
             $this->owned($user, $id);
             $run = ItacaImportRun::whereKey($id)->lockForUpdate()->firstOrFail();
+            $this->authorizeReview($user, $run);
             $review = $this->reviewToken($run, $token);
             $entry = collect($review['entries'])->firstWhere('key', $key);
             $this->check($entry !== null && ($review['states'][$key] ?? null) === 'centre_pendent', 'Centre sense selecció pendent.');
@@ -247,6 +286,7 @@ class ItacaFeWebImportService
         DB::transaction(function () use ($user, $id, $token, $key, $choice): void {
             $this->owned($user, $id);
             $run = ItacaImportRun::whereKey($id)->lockForUpdate()->firstOrFail();
+            $this->authorizeReview($user, $run);
             $review = $this->reviewToken($run, $token);
             $this->check(($review['cycle_questions'] ?? []) === [], 'Resol primer els cicles pendents.');
             $this->check(($review['states'][$key] ?? null) === 'per_confirmar', 'L’estada ja s’ha processat o està pendent de resoldre.');
@@ -270,7 +310,7 @@ class ItacaFeWebImportService
                 if ($result->avisos() !== []) {
                     $review['messages'][$key] = $result->avisos()[0];
                 }
-                $draft = app(ItacaFeImportDraftService::class)->owned($run->draft_id, (string) $user->dni);
+                $draft = app(ItacaFeImportDraftService::class)->forTutor($run->draft_id, $user);
                 app(ItacaFeImportDraftService::class)->progress($draft, $key, $state);
                 if ($result->error !== null) {
                     $run->status = 'failed';
@@ -280,7 +320,7 @@ class ItacaFeWebImportService
             }
             if (in_array($run->status, ['stopped', 'failed'], true)) {
                 $review['states'] = array_map(fn ($state) => $state === 'per_confirmar' ? 'no_processada' : $state, $review['states']);
-                $draft = app(ItacaFeImportDraftService::class)->owned($run->draft_id, (string) $user->dni);
+                $draft = app(ItacaFeImportDraftService::class)->forTutor($run->draft_id, $user);
                 app(ItacaFeImportDraftService::class)->reviewStates($draft, $review['states']);
             }
             $review['token'] = (string) Str::uuid();
@@ -313,9 +353,13 @@ class ItacaFeWebImportService
     public function prepare(Profesor $user, ItacaImportRun $run): void
     {
         Gate::forUser($user)->authorize('view', $run);
+        $this->authorizeReview($user, $run);
         $drafts = app(ItacaFeImportDraftService::class);
-        $draft = $drafts->owned($run->draft_id, (string) $user->dni);
+        $draft = $drafts->forTutor($run->draft_id, $user);
         $old = $run->review ?? [];
+        if ($draft->target_teacher_id && (string) $draft->target_teacher_id !== (string) $draft->teacher_id) {
+            $old['states'] = array_replace($draft->states ?? [], $old['states'] ?? []);
+        }
         $choices = $old['cycle_choices'] ?? [];
         $centreChoices = $old['centre_choices'] ?? [];
         $allowed = $this->cycles($this->targetForRun($user, $run));
@@ -408,7 +452,7 @@ class ItacaFeWebImportService
     /** Comprova totes les migracions abans de començar. */
     private function checkSchema(): void
     {
-        foreach (['itaca_import_runs' => 'target_teacher_id', 'itaca_import_drafts' => 'target_teacher_id',
+        foreach (['itaca_import_runs' => 'target_teacher_id', 'itaca_import_drafts' => 'tutor_notified_at',
             'itaca_cycle_mappings' => 'cycle_id', 'centros' => 'itacaCode', 'alumno_fcts' => 'itacaImportKey'] as $table => $column) {
             $this->check(Schema::hasColumn($table, $column), 'Falta l’esquema necessari per importar ITACA.');
         }

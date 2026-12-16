@@ -90,6 +90,16 @@ class ItacaFeWebImportTest extends TestCase
         DB::table('profesores')->update(['apellido1' => 'PROVES', 'rol' => 51]);
         (require database_path('migrations/2026_12_09_140000_create_itaca_import_runs_table.php'))->up();
         (require database_path('migrations/2026_12_11_120000_add_target_teacher_to_itaca_imports.php'))->up();
+        (require database_path('migrations/2026_12_16_140000_add_tutor_notified_at_to_itaca_import_drafts.php'))->up();
+        Schema::create('notifications', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->string('type');
+            $table->string('notifiable_type');
+            $table->string('notifiable_id');
+            $table->text('data');
+            $table->timestamp('read_at')->nullable();
+            $table->timestamps();
+        });
         Schema::create('jobs', fn (Blueprint $table) => $table->increments('id'));
         $groups = Mockery::mock(\Intranet\Application\Grupo\GrupoService::class);
         $groups->shouldReceive('qTutor')->andReturnUsing(fn ($dni) => new \Illuminate\Database\Eloquent\Collection(
@@ -259,6 +269,7 @@ class ItacaFeWebImportTest extends TestCase
         $lock = Cache::store('array')->lock(ItacaFeWebImportService::BROWSER_LOCK, 30);
         $this->assertTrue($lock->get());
         $lock->release();
+        $this->assertDatabaseCount('notifications', 0);
     }
 
     /** La resposta de cicle és d'un únic ús i es limita als cicles de tutoria. */
@@ -352,9 +363,9 @@ class ItacaFeWebImportTest extends TestCase
         DB::table('ciclos')->insert(['id' => 2, 'ciclo' => 'Cicle del cap']);
         $head = $this->headTeacher();
         $this->allowed[$head->dni] = ['2'];
-        $this->actingAs($head, 'profesor');
+        $this->actingAs($this->user, 'profesor');
         $draft = app(ItacaFeImportDraftService::class)->create($head->dni, [$this->record()], $this->user->dni);
-        $run = $this->web->resume($head, $draft->id);
+        $run = $this->web->resume($this->user, $draft->id);
         $this->assertSame([], $run->review['cycle_questions']);
         $this->assertDatabaseHas('itaca_cycle_mappings', ['source_name' => 'Cicle de proves', 'cycle_id' => 1]);
         $this->assertNotEmpty($run->review['entries']);
@@ -435,6 +446,7 @@ class ItacaFeWebImportTest extends TestCase
         });
         $this->assertSame('cancelled', $run->fresh()->status);
         $this->assertDatabaseCount('itaca_import_drafts', 0);
+        $this->assertDatabaseCount('notifications', 0);
     }
 
     /** La fallada del worker allibera també una reserva ja adquirida. */
@@ -457,6 +469,7 @@ class ItacaFeWebImportTest extends TestCase
         $this->assertSame('failed', $run->fresh()->status);
         $this->assertDatabaseCount('itaca_import_drafts', 0);
         $this->assertDatabaseCount('alumno_fcts', 0);
+        $this->assertDatabaseCount('notifications', 0);
     }
 
     /** Els centres es comparen i es trien abans d'importar; no es pot injectar un ID alié. */
@@ -780,19 +793,113 @@ class ItacaFeWebImportTest extends TestCase
         $this->app->bind(ItacaFeReader::class, fn () => $reader);
         (new ReadItacaFeImport($run->id))->handle($sessions, $this->web, app(ItacaFeImportDraftService::class));
         $run->refresh();
-        $this->assertSame('ready', $run->status);
+        $this->assertSame('awaiting_tutor', $run->status);
+        $this->assertNull($run->review);
         $this->assertDatabaseHas('itaca_import_drafts', ['id' => $run->draft_id,
             'teacher_id' => $head->dni, 'target_teacher_id' => $this->user->dni]);
-        Livewire::test(ItacaImportAssistant::class)->call('resume', $run->draft_id)->assertSee('Proves');
-        $key = $run->review['entries'][0]['key'];
-        $this->web->decide($head, $run->id, $run->review['token'], $key, 'importar');
+        $this->assertDatabaseCount('notifications', 1);
+        $notice = json_decode(DB::table('notifications')->value('data'), true);
+        $this->assertSame(route('itaca.import.index', ['draft' => $run->draft_id]), $notice['enlace']);
+        $this->assertSame('Importació ITACA', $notice['emissor']);
+        $this->assertSame($this->user->dni, DB::table('notifications')->value('notifiable_id'));
+        $this->web->handoff($head, $run);
+        $this->assertDatabaseCount('notifications', 1);
+        Livewire::test(ItacaImportAssistant::class)->assertSee('pendent de revisió');
+        $this->actingAs($this->user, 'profesor');
+        $component = Livewire::withQueryParams(['draft' => $run->draft_id])->test(ItacaImportAssistant::class);
+        $resumed = ItacaImportRun::findOrFail($component->get('runId'));
+        $this->assertDatabaseCount('alumno_fcts', 0);
+        $key = $resumed->review['entries'][0]['key'];
+        $this->web->decide($this->user, $resumed->id, $resumed->review['token'], $key, 'importar');
         $this->assertDatabaseHas('alumno_fcts', ['idProfesor' => $this->user->dni]);
         $this->assertDatabaseHas('colaboraciones', ['tutor' => $this->user->dni, 'estado' => 2]);
-        $resumed = $this->web->resume($head, $run->draft_id);
+        $resumed = $this->web->resume($this->user, $run->draft_id);
         $this->assertSame($this->user->dni, $resumed->target_teacher_id);
-        $this->assertSame('existent', $resumed->review['states'][$key]);
+        $this->assertSame('creada', $resumed->review['states'][$key]);
         $this->assertDatabaseCount('alumno_fcts', 1);
         $this->assertNull(Cache::store('array')->get('itaca-fe-secret:'.$run->id));
+    }
+
+    /** Els plans antics del cap no permeten confirmar ni canviar les decisions del tutor. */
+    public function test_cap_no_pot_reprendre_confirmar_ni_modificar_lectura_delegada(): void
+    {
+        $head = $this->headTeacher();
+        $draft = app(ItacaFeImportDraftService::class)->create($head->dni, [$this->record()->withLocalCycle('1')], $this->user->dni);
+        $tutorRun = $this->web->resume($this->user, $draft->id);
+        $legacy = ItacaImportRun::create(['id' => (string) \Illuminate\Support\Str::uuid(),
+            'teacher_id' => $head->dni, 'target_teacher_id' => $this->user->dni,
+            'draft_id' => $draft->id, 'status' => 'ready', 'review' => $tutorRun->review]);
+        $key = $tutorRun->review['entries'][0]['key'];
+        foreach ([
+            fn () => $this->web->resume($head, $draft->id),
+            fn () => $this->web->prepare($head, $legacy),
+            fn () => $this->web->decide($head, $legacy->id, $legacy->review['token'], $key, 'importar'),
+            fn () => $this->web->chooseCentre($head, $legacy->id, $legacy->review['token'], $key, '3'),
+            fn () => $this->web->answerCycle($head, $legacy->id, $legacy->review['token'], '1', false),
+            fn () => $this->web->deleteDraft($head, $draft->id),
+        ] as $action) {
+            try {
+                $action();
+                $this->fail('El cap no pot decidir per al tutor destinatari.');
+            } catch (\Illuminate\Auth\Access\AuthorizationException | \Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+                if ($exception instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
+                    $this->assertSame(403, $exception->getStatusCode());
+                }
+            }
+        }
+        $this->assertDatabaseCount('alumno_fcts', 0);
+        $this->assertDatabaseHas('itaca_import_drafts', ['id' => $draft->id, 'teacher_id' => $head->dni]);
+    }
+
+    /** Si falla l'avís, la lectura continua disponible i el reintent és únic. */
+    public function test_avís_fallit_es_pot_reintentar_sense_repetir_lectura(): void
+    {
+        $head = $this->headTeacher();
+        $draft = app(ItacaFeImportDraftService::class)->create($head->dni, [$this->record()->withLocalCycle('1')], $this->user->dni);
+        $run = ItacaImportRun::create(['id' => (string) \Illuminate\Support\Str::uuid(),
+            'teacher_id' => $head->dni, 'target_teacher_id' => $this->user->dni,
+            'draft_id' => $draft->id, 'status' => 'ready']);
+        $notices = Mockery::mock(\Intranet\Services\Notifications\NotificationService::class);
+        $notices->shouldReceive('send')->once()->andThrow(new \RuntimeException('Fallada de notificació'));
+        $this->app->instance(\Intranet\Services\Notifications\NotificationService::class, $notices);
+        $this->web->handoff($head, $run);
+        $this->assertSame('awaiting_tutor', $run->fresh()->status);
+        $this->assertSame('notification_pending', $run->fresh()->stage);
+        $this->assertNull($draft->fresh()->tutor_notified_at);
+        $this->assertDatabaseCount('itaca_import_drafts', 1);
+        $this->assertDatabaseCount('notifications', 0);
+        $this->app->forgetInstance(\Intranet\Services\Notifications\NotificationService::class);
+        $this->web->handoff($head, $run->fresh());
+        $this->web->handoff($head, $run->fresh());
+        $this->assertDatabaseCount('notifications', 1);
+        $this->assertNotNull($draft->fresh()->tutor_notified_at);
+        $this->assertNull($run->fresh()->error_reference);
+        $this->assertSame('awaiting_tutor', $run->fresh()->stage);
+        $this->assertSame('ready', $this->web->resume($this->user, $draft->id)->status);
+    }
+
+    /** Un altre tutor no accedix a l'enllaç, encara que conega l'UUID. */
+    public function test_enllac_esborrany_delegat_rebutja_un_altre_tutor(): void
+    {
+        $head = $this->headTeacher();
+        $draft = app(ItacaFeImportDraftService::class)->create($head->dni, [$this->record()], $this->user->dni);
+        DB::table('profesores')->insert(['dni' => '11223344A', 'apellido1' => 'ALTRE', 'rol' => 51]);
+        $other = Profesor::findOrFail('11223344A');
+        $this->actingAs($other, 'profesor');
+        Livewire::withQueryParams(['draft' => $draft->id])->test(ItacaImportAssistant::class)->assertForbidden();
+        $this->assertDatabaseCount('alumno_fcts', 0);
+    }
+
+    /** La marca d'avís és nullable i el rollback conserva el contingut dels esborranys. */
+    public function test_migracio_avis_preserva_lectures_anteriors(): void
+    {
+        $draft = app(ItacaFeImportDraftService::class)->create($this->user->dni, [$this->record()]);
+        $migration = require database_path('migrations/2026_12_16_140000_add_tutor_notified_at_to_itaca_import_drafts.php');
+        $migration->down();
+        $payload = $draft->fresh()->payload;
+        $migration->up();
+        $this->assertNull($draft->fresh()->tutor_notified_at);
+        $this->assertSame($payload, $draft->fresh()->payload);
     }
 
     /** La confirmació i la fitxa del destinatari es comproven abans d'encuar. */
@@ -816,16 +923,16 @@ class ItacaFeWebImportTest extends TestCase
     }
 
     /** Un tutor no pot substituir el destinatari ni accedir als esborranys del cap. */
-    public function test_tutor_no_pot_delegar_ni_accedir_a_esborrany_delegat(): void
+    public function test_tutor_no_pot_delegar_pero_pot_reprendre_el_seu_esborrany_delegat(): void
     {
         Queue::fake();
         $head = $this->headTeacher();
         $this->post(route('itaca.import.open'), ['accion' => 'importa', 'password' => 'SECRET',
             'target_teacher_id' => $head->dni, 'confirm_target' => '1'])->assertForbidden();
         $draft = app(ItacaFeImportDraftService::class)->create($head->dni, [$this->record()->withLocalCycle('1')], $this->user->dni);
-        $run = $this->web->resume($head, $draft->id);
-        $this->assertFalse($this->user->can('view', $draft));
-        $this->assertFalse($this->user->can('view', $run));
+        $run = $this->web->resume($this->user, $draft->id);
+        $this->assertTrue($this->user->can('confirm', $draft));
+        $this->assertTrue($this->user->can('view', $run));
         $head->rol = 51;
         $this->assertFalse($head->can('view', $draft));
         $this->assertFalse($head->can('view', $run));
@@ -837,19 +944,19 @@ class ItacaFeWebImportTest extends TestCase
     {
         $head = $this->headTeacher();
         $draft = app(ItacaFeImportDraftService::class)->create($head->dni, [$this->record()->withLocalCycle('1')], $this->user->dni);
-        $run = $this->web->resume($head, $draft->id);
+        $run = $this->web->resume($this->user, $draft->id);
         $key = $run->review['entries'][0]['key'];
         $this->allowed[$this->user->dni] = [];
         try {
-            $this->web->decide($head, $run->id, $run->review['token'], $key, 'importar');
+            $this->web->decide($this->user, $run->id, $run->review['token'], $key, 'importar');
             $this->fail('Cal revalidar la tutoria del destinatari.');
         } catch (ValidationException) {
             $this->assertDatabaseCount('alumno_fcts', 0);
         }
         $this->allowed[$this->user->dni] = ['1'];
-        $head->rol = 51;
+        $this->user->rol = 1;
         $this->expectException(\Illuminate\Auth\Access\AuthorizationException::class);
-        $this->web->decide($head, $run->id, $run->review['token'], $key, 'importar');
+        $this->web->decide($this->user, $run->id, $run->review['token'], $key, 'importar');
     }
 
     /** La retirada del rol abans d'executar el job impedix usar les credencials del cap. */

@@ -7,7 +7,7 @@ namespace Intranet\Policies;
 use Intranet\Entities\Profesor;
 use Intranet\Entities\ItacaImportDraft;
 
-/** Limita els esborranys al propietari i requerix el rol de cap per a importacions delegades. */
+/** Separa la consulta de l'iniciador i les decisions del tutor destinatari. */
 class ItacaImportDraftPolicy
 {
     /** Els tutors i els caps de FCT poden entrar en l'assistent. */
@@ -27,13 +27,20 @@ class ItacaImportDraftPolicy
     /** El propietari conserva accés delegat només mentre siga cap de FCT. */
     public function view($user, ItacaImportDraft $draft): bool
     {
-        return $this->viewAny($user) && (string) $user->dni === (string) $draft->teacher_id
-            && (!$draft->target_teacher_id || (string) $draft->target_teacher_id === (string) $user->dni || $this->canDelegate($user));
+        return $this->confirm($user, $draft)
+            || ($this->viewAny($user) && (string) $user->dni === (string) $draft->teacher_id && $this->canDelegate($user));
     }
 
-    /** Eliminar l'esborrany no dona accés a les estades d'altres tutors. */
+    /** Només el destinatari pot reprendre i decidir sobre una lectura completa. */
+    public function confirm($user, ItacaImportDraft $draft): bool
+    {
+        return $this->viewAny($user)
+            && (string) $user->dni === (string) ($draft->target_teacher_id ?: $draft->teacher_id);
+    }
+
+    /** El tutor destinatari controla també l'eliminació de la seua lectura pendent. */
     public function delete($user, ItacaImportDraft $draft): bool
     {
-        return $this->view($user, $draft);
+        return $this->confirm($user, $draft);
     }
 }

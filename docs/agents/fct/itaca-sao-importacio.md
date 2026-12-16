@@ -231,8 +231,10 @@ Cal la migració nova `2026_12_09_140000_create_itaca_import_runs_table`, a més
 
 - El rol `jefe_practicas` pot entrar a `/itaca/import` encara que no tinga tutoria. En alumnat FCT disposa del botó «Importa FE per a un altre professor»; el modal SAO també enllaça a l'assistent.
 - El cap indica el DNI del destinatari, espera que es mostre el seu nom i confirma el destinatari. Introduïx la seua pròpia contrasenya ITACA: el login usa el DNI del cap de la sessió, mentre que la cerca usa el cognom local i verifica el NIF del destinatari en cada formació.
-- El destinatari ha d'existir, tindre primer cognom informat i cicles de tutoria disponibles. Les decisions i les confirmacions es limiten als cicles del destinatari. La FE i les col·laboracions noves o sense titular s'assignen al destinatari; es conserva qualsevol titular existent.
-- `teacher_id` continua sent el propietari del procés i l'esborrany. `target_teacher_id` identifica el destinatari. Els registres previs amb destí nul continuen sent importacions pròpies. El cap iniciador conserva els seus esborranys delegats; el destinatari no n'adquirix accés. Es revaliden el rol de cap i la tutoria abans de llegir o confirmar.
+- El destinatari ha d'existir, tindre primer cognom informat i cicles de tutoria disponibles. Les decisions i les confirmacions es limiten als cicles del destinatari; després de la lectura delegada les realitza el tutor destinatari. La FE i les col·laboracions noves o sense titular s'assignen al destinatari; es conserva qualsevol titular existent.
+- `teacher_id` de l’esborrany conserva l’iniciador i `target_teacher_id` identifica el tutor que l’ha de completar. Els registres previs amb destí nul continuen sent importacions pròpies. El cap consulta l’estat però no reprén, modifica decisions ni confirma lectures delegades; el destinatari pot reprendre també els esborranys delegats anteriors. Cada procés de represa pertany al tutor que confirma. Es revaliden permisos i cicles abans de cada acció.
+- Una lectura delegada completa queda en `awaiting_tutor`. El tutor rep una notificació de panell, amb emissor explícit, i un enllaç autenticat a `/itaca/import?draft=<uuid>`. Obrir-lo reconstruïx la revisió sense confirmar res ni reconnectar a ITACA. La llista d’esborranys inclou els assignats al tutor.
+- `tutor_notified_at` registra l’avís en la mateixa transacció que la notificació database, amb bloqueig de l’esborrany per evitar duplicats. Si falla, la lectura es conserva i el cap pot reintentar només l’avís des de l’assistent. Cal aplicar `2026_12_16_140000_add_tutor_notified_at_to_itaca_import_drafts.php` i reiniciar el worker.
 - Cal aplicar `2026_12_11_120000_add_target_teacher_to_itaca_imports.php` i reiniciar el worker dedicat després d'actualitzar. El CLI conserva el comportament anterior.
 - El rol local no concedix permisos en ITACA: si el compte del cap no pot consultar les formacions del destinatari, la lectura no produïx cap esborrany parcial importable.
 
@@ -242,3 +244,7 @@ Cal la migració nova `2026_12_09_140000_create_itaca_import_runs_table`, a més
 - Només crea una FCT quan no n'hi ha cap compatible. La nova FCT rep el cotutor de la col·laboració si té propietari local. Una FCT reutilitzada conserva els seus camps.
 - Cada estada conserva el seu `AlumnoFct`, professor destinatari, dates, hores, autorització i clau idempotent, encara que compartisca `idFct` amb altres alumnes o períodes. Tant el flux web com el CLI passen pel mateix servei.
 - Les FCT duplicades creades abans de la correcció no es reparen automàticament.
+
+### Format del DNI en l’accés automàtic
+
+- Abans d’emplenar l’usuari, es retira únicament el zero addicional d’un DNI amb nou dígits i lletra: `021652470V` s’envia com `21652470V`. Els DNI de huit dígits, inclosos els zeros propis, i els NIE es conserven. No es modifica el DNI local, la contrasenya ni el mode manual.

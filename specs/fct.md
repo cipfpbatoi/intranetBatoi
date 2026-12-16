@@ -161,6 +161,38 @@ Especificació del comportament esperat per al domini FCT. Tecnologia-agnòstica
 **When** es genera l'informe
 **Then** les dades del tutor apareixen només a la capçalera i el camp de signatura queda buit
 
+## Importació ITACA: accés i confirmació del tutor
+
+### Escenari 21: ✅ Normalitzar el DNI només per al formulari d'accés
+
+**Given** un DNI amb un zero addicional davant de huit dígits i lletra
+**When** s'emplena automàticament l'usuari d'ITACA
+**Then** s'elimina únicament eixe zero, sense modificar el DNI local, els DNI de huit dígits ni els NIE.
+
+### Escenari 22: ✅ Deixar una lectura delegada pendent del tutor
+
+**Given** una lectura ITACA completa iniciada pel cap per a un altre tutor
+**When** es guarda l'esborrany
+**Then** el tutor rep una notificació de panell amb un enllaç autenticat a la revisió; l'iniciador queda registrat i no pot confirmar ni modificar decisions de revisió.
+
+### Escenari 23: ✅ Confirmar des de la intranet
+
+**Given** el tutor destinatari autenticat i un esborrany delegat, inclosos els anteriors
+**When** obri l'enllaç o reprén l'esborrany des de l'assistent
+**Then** revisa i confirma individualment sense credencials ni connexió ITACA. Obrir l'enllaç no importa res i els estats previs es conserven sense duplicar estades.
+
+### Escenari 24: ✅ Recuperar un avís fallit
+
+**Given** una lectura completa amb una fallada d'enviament de notificació
+**When** l'iniciador reintenta l'avís des de l'assistent
+**Then** es conserva l'esborrany i s'envia una única notificació, sense repetir la lectura. Una lectura fallida o cancel·lada no envia este avís.
+
+### Escenari 25: ✅ Protegir la confirmació delegada
+
+**Given** un altre professor, el cap iniciador o un destinatari que ha perdut els permisos de tutoria
+**When** intenta reprendre o confirmar una lectura fora dels seus permisos
+**Then** el servidor rebutja l'acció i no importa estades. Les importacions pròpies mantenen el flux anterior.
+
 ## Regles de negoci invariants
 
 - `sendTo` i `signed` no es poden modificar directament des de cap controlador sense passar per `SignaturaStatusService` o `EmailPostSendService`.
