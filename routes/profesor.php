@@ -564,6 +564,8 @@ Route::get(
     ['as'=>'actividad.menor.autorizacion', 'uses'=>'ActividadController@menorAuth']
 );
 
+Route::get('/itaca/import', [\Intranet\Http\Controllers\ItacaImportController::class, 'index'])->name('itaca.import.index');
+Route::post('/itaca/import/open', [\Intranet\Http\Controllers\ItacaImportController::class, 'open'])->name('itaca.import.open');
 Route::post('/externalAuth', RedirectAfterAuthenticationController::class);
 Route::post('/sao/importa', [Intranet\Sao\SaoImportaAction::class,'importa']);
 Route::post('/sao/compara', [Intranet\Sao\SaoComparaAction::class,'compara']);

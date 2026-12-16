@@ -29,6 +29,15 @@ return [
     */
 
     'connections' => [
+        // Cua dedicada a la lectura ITACA i les esperes d'autenticació manual.
+        'itaca' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => 'jobs',
+            'queue' => 'itaca',
+            'retry_after' => 1920,
+        ],
+
 
         'sync' => [
             'driver' => 'sync',
