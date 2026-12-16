@@ -226,6 +226,23 @@ use Autorizacion,
         return back();
     }
 
+    /**
+     * Elimina només la vinculació de substitució, sense donar de baixa el professor.
+     *
+     * @param string $profesor
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function removeSubstitution(string $profesor)
+    {
+        $record = $this->profesores()->findOrFail($profesor);
+        $this->authorize('removeSubstitution', $record);
+
+        $record->sustituye_a = ' ';
+        $record->save();
+
+        return response()->json(['message' => __('perfil.substitution_removed')]);
+    }
+
     public function miApiToken()
     {
         $remitente = ['nombre' => 'Intranet', 'email' => config('contacto.host.email')];

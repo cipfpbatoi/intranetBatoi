@@ -4,6 +4,7 @@
 @endphp
  <x-layouts.app :title="__('Perfil d\'usuari')">
     {{ $formulario->render('put', 'perfil.partials.roles') }}
+    @include('perfil.partials.substitution')
     @push('scripts')
         @if ($hasCustomScript)
             <script src="{{ asset($modeloCreateScript) }}" defer></script>

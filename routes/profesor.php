@@ -169,6 +169,7 @@ Route::get('/profesor/{profesor}/horario', ['as' => 'profesor.horario', 'uses' =
 Route::get('/profesor/{profesor}/muestra', ['as' => 'profesor.show', 'uses' => 'ProfesorController@show']);
 Route::get('/profesor/{profesor}/edit', ['as' => 'profesor.edit', 'uses' => 'ProfesorController@edit']);
 Route::put('/profesor/{profesor}/edit', ['as' => 'profesor.update', 'uses' => 'ProfesorController@update']);
+Route::delete('/profesor/{profesor}/substitucio', ['as' => 'profesor.substitution.destroy', 'uses' => 'ProfesorController@removeSubstitution']);
 Route::get('/profesor/{profesor}/carnet', ['as' => 'profesor.carnet', 'uses' => 'ProfesorController@carnet']);
 Route::get('/profesor/{profesor}/tarjeta', ['as' => 'profesor.tarjeta', 'uses' => 'ProfesorController@tarjeta']);
 Route::post('/profesor/{profesor}/mensaje', ['as' => 'profesor.mensaje', 'uses' => 'ProfesorController@alerta']);

@@ -10,6 +10,10 @@ professorat i alumnat.
 - Els controls de rols no es mostren a usuaris sense permisos.
 - Una petició no autoritzada conserva el rol existent sense impedir
   l'actualització dels altres camps editables.
+- Només Direcció pot llevar la vinculació de substitució d'un professor des del perfil.
+- Llevar la vinculació buida `sustituye_a` segons la convenció llegada, sense donar
+  de baixa el professor ni modificar dates, horaris o altres assignacions.
+- La desvinculació és una acció AJAX independent del desament del formulari.
 
 ## Escenaris
 
@@ -50,3 +54,43 @@ professorat i alumnat.
 **But** no requerix el rol `profesor` ni concedix accés a les altres rutes de Professorat
 
 **And** el logout d'alumnat continua funcionant pel seu flux separat.
+
+### ✅ Direcció lleva una vinculació de substitució sense reenviar el formulari
+
+**Given** una persona de Direcció que edita el perfil d'un professor substitut
+
+**When** prem «Llevar vinculació de substitució»
+
+**Then** s'elimina únicament la vinculació amb el professor substituït mitjançant una petició AJAX amb CSRF
+
+**And** es conserva l'estat actiu, les dates de baixa i les assignacions del professor
+
+**And** la pàgina no es recarrega ni s'envien els canvis pendents dels altres camps.
+
+### ✅ La desvinculació està reservada a Direcció
+
+**Given** una persona sense rol de Direcció, inclosa Administració sense este rol
+
+**When** consulta el control del perfil o intenta executar directament la petició
+
+**Then** no veu el botó i el servidor denega l'acció sense alterar la vinculació.
+
+### ✅ El botó només apareix per a professorat amb vinculació
+
+**Given** una persona de Direcció
+
+**When** edita un perfil d'alumnat o d'un professor sense vinculació de substitució
+
+**Then** no es mostra el botó de desvinculació.
+
+### ✅ El botó informa del resultat i permet reintentar un error
+
+**Given** una desvinculació en curs
+
+**When** encara no ha acabat la petició AJAX
+
+**Then** el botó està desactivat per evitar peticions duplicades
+
+**And** si acaba correctament, el botó desapareix i es mostra la confirmació
+
+**But** si falla, es mostra un error i el botó torna a estar disponible per reintentar.

@@ -24,6 +24,16 @@ class ProfesorPolicy
     }
 
     /**
+     * Reserva a Direcció la desvinculació d'un professor substitut.
+     *
+     * @param mixed $user
+     */
+    public function removeSubstitution($user, Profesor $profesor): bool
+    {
+        return $this->hasRole($user, 'roles.rol.direccion');
+    }
+
+    /**
      * Determina si l'usuari pot gestionar la qualitat final (cap de pràctiques).
      *
      * @param mixed $user
