@@ -1,6 +1,7 @@
 document.querySelectorAll('[data-remove-substitution]').forEach((container) => {
     const button = container.querySelector('button');
     const status = container.querySelector('[data-substitution-status]');
+    const details = container.querySelector('[data-substitution-details]');
 
     button.addEventListener('click', async () => {
         if (button.disabled) return;
@@ -24,7 +25,7 @@ document.querySelectorAll('[data-remove-substitution]').forEach((container) => {
             const result = await response.json();
             status.textContent = result.message;
             status.classList.add('text-success');
-            button.hidden = true;
+            details.remove();
         } catch {
             status.textContent = button.dataset.error;
             status.classList.add('text-danger');

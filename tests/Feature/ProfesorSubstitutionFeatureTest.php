@@ -28,6 +28,9 @@ class ProfesorSubstitutionFeatureTest extends TestCase
 
         Schema::create('profesores', function (Blueprint $table): void {
             $table->string('dni')->primary();
+            $table->string('nombre')->nullable();
+            $table->string('apellido1')->nullable();
+            $table->string('apellido2')->nullable();
             $table->unsignedBigInteger('rol');
             $table->string('sustituye_a')->default(' ');
             $table->boolean('activo')->default(true);
@@ -42,6 +45,7 @@ class ProfesorSubstitutionFeatureTest extends TestCase
     public function test_direccio_lleva_el_vincle_sense_modificar_la_resta_del_perfil(): void
     {
         $direction = $this->createProfesor('DIR001', 'direccion');
+        $this->createProfesor('TIT001', 'profesor');
         $substitute = $this->createProfesor('SUB001', 'profesor', 'TIT001');
         $before = $substitute->getAttributes();
         unset($before['sustituye_a'], $before['updated_at']);
@@ -58,12 +62,14 @@ class ProfesorSubstitutionFeatureTest extends TestCase
             $this->assertSame('', trim($fresh['sustituye_a']));
             unset($fresh['sustituye_a'], $fresh['updated_at']);
             $this->assertSame($before, $fresh);
+            $this->assertStringNotContainsString('data-remove-substitution', $this->renderButton($substitute->fresh()));
         }
     }
 
     /** Professorat i Administració sense Direcció no poden executar l'acció. */
     public function test_sense_direccio_es_denega_la_peticio_i_s_oculta_el_boto(): void
     {
+        $this->createProfesor('TIT001', 'profesor');
         $substitute = $this->createProfesor('SUB001', 'profesor', 'TIT001');
 
         foreach (['profesor', 'administrador'] as $role) {
@@ -81,15 +87,19 @@ class ProfesorSubstitutionFeatureTest extends TestCase
     public function test_direccio_veu_el_boto_nomes_si_hi_ha_una_substitucio(): void
     {
         $this->actingAs($this->createProfesor('DIR001', 'direccion'), 'profesor');
+        $titular = $this->createProfesor('TIT001', 'profesor');
         $substitute = $this->createProfesor('SUB001', 'profesor', 'TIT001');
 
         $html = $this->renderButton($substitute);
         $this->assertStringContainsString('data-remove-substitution', $html);
+        $this->assertStringContainsString(__('perfil.substitutes_teacher'), $html);
+        $this->assertStringContainsString($titular->fullName, $html);
         $this->assertStringContainsString('type="button"', $html);
         $this->assertStringContainsString(route('profesor.substitution.destroy', 'SUB001'), $html);
 
-        foreach ([null, '', ' '] as $empty) {
+        foreach ([null, '', ' ', '0', 'INEXISTENT'] as $empty) {
             $substitute->sustituye_a = $empty;
+            $substitute->unsetRelation('substituit');
             $this->assertStringNotContainsString('data-remove-substitution', $this->renderButton($substitute));
         }
 
@@ -119,6 +129,9 @@ class ProfesorSubstitutionFeatureTest extends TestCase
     {
         DB::table('profesores')->insert([
             'dni' => $dni,
+            'nombre' => $dni === 'TIT001' ? 'Anna' : 'Marc',
+            'apellido1' => 'Garcia',
+            'apellido2' => 'Soler',
             'rol' => (int) config('roles.rol.profesor') * (int) config("roles.rol.$role"),
             'sustituye_a' => $substitutes,
             'email' => 'perfil@example.com',

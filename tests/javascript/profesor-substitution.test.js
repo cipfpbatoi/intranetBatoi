@@ -18,10 +18,12 @@ function setup(fetch) {
             remove: (...values) => values.forEach(value => classes.delete(value)),
         },
     };
-    const container = { querySelector: selector => selector === 'button' ? button : status };
+    const details = { removed: false, remove() { this.removed = true; } };
+    const nodes = { button, '[data-substitution-status]': status, '[data-substitution-details]': details };
+    const container = { querySelector: selector => nodes[selector] };
     const document = { querySelectorAll: () => [container] };
     vm.runInNewContext(fs.readFileSync('resources/assets/js/profesor-substitution.js', 'utf8'), { document, fetch });
-    return { button, status, classes, click: () => click() };
+    return { button, status, details, classes, click: () => click() };
 }
 
 test('AJAX envia només la desvinculació amb CSRF i bloqueja clics duplicats', async () => {
@@ -43,7 +45,7 @@ test('AJAX envia només la desvinculació amb CSRF i bloqueja clics duplicats', 
 
     resolve({ ok: true, json: async () => ({ message: 'Vinculació eliminada.' }) });
     await pending;
-    assert.equal(ui.button.hidden, true);
+    assert.equal(ui.details.removed, true);
     assert.equal(ui.status.textContent, 'Vinculació eliminada.');
     assert.equal(ui.classes.has('text-success'), true);
 });
@@ -57,11 +59,12 @@ test('un error HTTP o de xarxa conserva el botó i permet reintentar', async () 
         await ui.click();
         assert.equal(ui.button.disabled, false);
         assert.equal(ui.button.hidden, false);
+        assert.equal(ui.details.removed, false);
         assert.equal(ui.status.textContent, ui.button.dataset.error);
         assert.equal(ui.classes.has('text-danger'), true);
 
         await ui.click();
-        assert.equal(ui.button.hidden, true);
+        assert.equal(ui.details.removed, true);
         assert.equal(ui.classes.has('text-danger'), false);
         assert.equal(ui.status.textContent, 'Fet.');
     }

@@ -14,6 +14,9 @@ professorat i alumnat.
 - Llevar la vinculació buida `sustituye_a` segons la convenció llegada, sense donar
   de baixa el professor ni modificar dates, horaris o altres assignacions.
 - La desvinculació és una acció AJAX independent del desament del formulari.
+- El perfil mostra «Substitueix a:» amb el nom i cognoms del professor vinculat.
+- El control de desvinculació només es mostra a Direcció si `sustituye_a` apunta
+  a un professor existent; un valor buit o una referència inexistent no el mostra.
 
 ## Escenaris
 
@@ -79,9 +82,11 @@ professorat i alumnat.
 
 **Given** una persona de Direcció
 
-**When** edita un perfil d'alumnat o d'un professor sense vinculació de substitució
+**When** edita un perfil d'alumnat o d'un professor sense vinculació de substitució, incloses les referències a professorat inexistent
 
 **Then** no es mostra el botó de desvinculació.
+
+**But** si el professor vinculat existix, es mostra «Substitueix a:» amb el seu nom i cognoms i el botó per llevar la vinculació.
 
 ### ✅ El botó informa del resultat i permet reintentar un error
 
@@ -91,6 +96,6 @@ professorat i alumnat.
 
 **Then** el botó està desactivat per evitar peticions duplicades
 
-**And** si acaba correctament, el botó desapareix i es mostra la confirmació
+**And** si acaba correctament, el nom del professor vinculat i el botó es retiren de la pantalla i es mostra la confirmació
 
 **But** si falla, es mostra un error i el botó torna a estar disponible per reintentar.

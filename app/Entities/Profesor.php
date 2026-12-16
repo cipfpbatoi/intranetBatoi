@@ -4,6 +4,7 @@ namespace Intranet\Entities;
 
 use Intranet\Application\Grupo\GrupoService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -16,7 +17,7 @@ use Intranet\Notifications\MyResetPassword;
 
 
 /**
- * Model de professor.
+ * Model de professor amb els vincles de substitució del professorat.
  */
 class Profesor extends Authenticatable
 {
@@ -132,6 +133,14 @@ class Profesor extends Authenticatable
     public function Sustituye()
     {
         return $this->hasOne(Profesor::class, 'sustituye_a', 'dni');
+    }
+
+    /**
+     * Professor titular al qual substituïx este professor.
+     */
+    public function substituit(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'sustituye_a', 'dni');
     }
 
 
