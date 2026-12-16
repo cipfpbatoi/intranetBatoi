@@ -45,9 +45,13 @@ class ItacaImportAssistant extends Component
     {
         $user = $this->teacher();
         Gate::forUser($user)->authorize('viewAny', ItacaImportDraft::class);
+        if (request()->filled('draft')) {
+            $this->resume((string) request()->query('draft'));
+            return;
+        }
         if (Schema::hasTable('itaca_import_runs')) {
             $this->runId = \Intranet\Entities\ItacaImportRun::where('teacher_id', $user->dni)
-                ->whereIn('status', ['queued', 'login', 'reading', 'cycle'])->latest('created_at')->value('id') ?? '';
+                ->whereIn('status', ['queued', 'login', 'reading', 'cycle', 'awaiting_tutor'])->latest('created_at')->value('id') ?? '';
         }
     }
 
@@ -90,6 +94,15 @@ class ItacaImportAssistant extends Component
     public function cancel(): void
     {
         $this->perform(fn () => app(ItacaFeWebImportService::class)->cancel($this->teacher(), $this->runId));
+    }
+
+    /** Reintenta només la notificació de la lectura ja completada. */
+    public function notifyTutor(): void
+    {
+        $this->perform(function (): void {
+            $web = app(ItacaFeWebImportService::class);
+            $web->handoff($this->teacher(), $web->owned($this->teacher(), $this->runId));
+        });
     }
 
     /** Demana una confirmació en pantalla després de validar la propietat. */
@@ -154,7 +167,7 @@ class ItacaImportAssistant extends Component
             }
         }
         $cycleOptions = Ciclo::whereIn('id', $target === null ? [] : $web->cycles($target))->orderBy('ciclo')->get();
-        $drafts = Schema::hasTable('itaca_import_drafts') ? app(ItacaFeImportDraftService::class)->summaries((string) $user->dni) : [];
+        $drafts = Schema::hasTable('itaca_import_drafts') ? app(ItacaFeImportDraftService::class)->summaries((string) $user->dni, true) : [];
         $columns = ['id', 'teacher_id'];
         if (Schema::hasColumn('itaca_import_drafts', 'target_teacher_id')) {
             $columns[] = 'target_teacher_id';
@@ -168,7 +181,8 @@ class ItacaImportAssistant extends Component
         }
         unset($summary);
         $question = $run?->status === 'cycle' && $run->response === null ? $run->question : ($review['cycle_questions'][0] ?? null);
-        return view('livewire.itaca-import-assistant', compact('run', 'review', 'entries', 'cycleOptions', 'drafts', 'question', 'target', 'canDelegate', 'previewTarget'));
+        $canReview = $run !== null && (string) $user->dni === (string) ($run->target_teacher_id ?: $run->teacher_id);
+        return view('livewire.itaca-import-assistant', compact('run', 'review', 'entries', 'cycleOptions', 'drafts', 'question', 'target', 'canDelegate', 'previewTarget', 'canReview', 'metadata'));
     }
 
     /** La identitat sempre prové de la sessió, mai d'un camp del formulari. */

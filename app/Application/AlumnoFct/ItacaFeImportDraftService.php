@@ -38,6 +38,14 @@ final class ItacaFeImportDraftService
         return $draft;
     }
 
+    /** Accés web del tutor destinatari, sense ampliar l'accés de la consola per propietari. */
+    public function forTutor(string $id, \Intranet\Entities\Profesor $user): ItacaImportDraft
+    {
+        $draft = ItacaImportDraft::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::forUser($user)->authorize('confirm', $draft);
+        return $draft;
+    }
+
     /** Rebutja versions desconegudes i reconstruïx només el contracte explícit. */
     public function records(ItacaImportDraft $draft): array
     {
@@ -84,16 +92,21 @@ final class ItacaFeImportDraftService
     {
         \Illuminate\Support\Facades\DB::transaction(function () use ($draft): void {
             if (\Illuminate\Support\Facades\Schema::hasTable('itaca_import_runs')) {
-                \Intranet\Entities\ItacaImportRun::where('draft_id', $draft->id)->where('teacher_id', $draft->teacher_id)->delete();
+                \Intranet\Entities\ItacaImportRun::where('draft_id', $draft->id)->delete();
             }
             $draft->delete();
         });
     }
 
     /** Llista només metadades i recomptes, sense carregar ni mostrar la lectura. */
-    public function summaries(string $teacherId): array
+    public function summaries(string $teacherId, bool $includeAssigned = false): array
     {
-        return ItacaImportDraft::where('teacher_id', $teacherId)->orderByDesc('created_at')
+        return ItacaImportDraft::where(function ($query) use ($teacherId, $includeAssigned): void {
+            $query->where('teacher_id', $teacherId);
+            if ($includeAssigned) {
+                $query->orWhere('target_teacher_id', $teacherId);
+            }
+        })->orderByDesc('created_at')
             ->get(['id', 'created_at', 'states'])->map(function ($draft): array {
                 $counts = array_count_values($draft->states);
                 return [$draft->id, $draft->created_at->format('d/m/Y H:i'), count($draft->states),

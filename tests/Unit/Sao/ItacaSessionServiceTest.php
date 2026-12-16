@@ -14,6 +14,30 @@ use Tests\TestCase;
 /** Verifica l'autenticació sense contactar amb el servei real ni guardar contrasenyes. */
 class ItacaSessionServiceTest extends TestCase
 {
+    /**
+     * El formulari lleva només el zero addicional i conserva DNI i NIE vàlids.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('identificadorsAcces')]
+    public function test_format_usuari_en_el_formulari(string $dni, string $expected): void
+    {
+        [$service] = $this->sessionDouble('success', $expected);
+        $this->assertSame(['status' => 'ok'], $service->diagnose($dni, 'SECRET_LOGIN_PROVA'));
+    }
+
+    /** Identificadors ficticis per comprovar el text enviat al navegador. */
+    public static function identificadorsAcces(): array
+    {
+        return [
+            'zero addicional' => ['021652470V', '21652470V'],
+            'DNI de huit dígits' => ['12345678Z', '12345678Z'],
+            'zero propi del DNI' => ['01234567L', '01234567L'],
+            'només un zero addicional' => ['001234567L', '01234567L'],
+            'NIE X' => ['X0123456A', 'X0123456A'],
+            'NIE Y' => ['Y1234567X', 'Y1234567X'],
+            'NIE Z' => ['Z1234567R', 'Z1234567R'],
+        ];
+    }
+
     /** Emplena DNI i contrasenya automàticament i només llig després d'autenticar-se. */
     public function test_acces_automatic_emplena_credencials_i_executa_lectura(): void
     {
@@ -106,7 +130,7 @@ class ItacaSessionServiceTest extends TestCase
     }
 
     /** Prepara un navegador simulat amb resultat d'accés conegut. */
-    private function sessionDouble(string $outcome): array
+    private function sessionDouble(string $outcome, string $expectedUsername = '12345678Z'): array
     {
         $driver = Mockery::mock(RemoteWebDriver::class);
         $options = Mockery::mock();
@@ -119,7 +143,7 @@ class ItacaSessionServiceTest extends TestCase
         $password = Mockery::mock(RemoteWebElement::class);
         $button = Mockery::mock(RemoteWebElement::class);
         if ($outcome !== 'manual' && $outcome !== 'missing') {
-            $username->shouldReceive('sendKeys')->once()->with('12345678Z')->andReturnSelf();
+            $username->shouldReceive('sendKeys')->once()->with($expectedUsername)->andReturnSelf();
             $password->shouldReceive('sendKeys')->once()->with('SECRET_LOGIN_PROVA')->andReturnSelf();
             $button->shouldReceive('click')->once();
         }

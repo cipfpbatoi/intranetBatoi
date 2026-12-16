@@ -17,7 +17,7 @@ use Throwable;
 class ItacaSessionService
 {
     /**
-     * Autentica i executa la lectura; el mode manual es conserva per als diagnòstics CLI.
+     * Autentica sense el zero addicional del DNI i executa la lectura; conserva el mode manual CLI.
      *
      * @param callable(string): void|null $onStatus
      * @param callable(RemoteWebDriver): void|null $onAuthenticated
@@ -38,6 +38,7 @@ class ItacaSessionService
             if (!$manual) {
                 $stage = 'authentication_form_missing';
                 try {
+                    $username = preg_replace('/^0(?=\d{8}[A-Za-z]$)/', '', $username) ?? $username;
                     $driver->findElement(WebDriverBy::id('form1:j_username'))->sendKeys($username);
                     $driver->findElement(WebDriverBy::id('form1:j_password'))->sendKeys($password);
                     $driver->findElement(WebDriverBy::cssSelector('input[value="Entrar"]'))->click();
