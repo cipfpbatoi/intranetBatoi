@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'batch_dni' => env('ITACA_BATCH_DNI'),
+    'batch_password' => env('ITACA_BATCH_PASSWORD'),
     'secret_store' => env('ITACA_SECRET_STORE'),
     'secret_ttl' => 300,
     'web_connection' => env('ITACA_QUEUE_CONNECTION', 'itaca'),

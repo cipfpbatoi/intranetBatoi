@@ -200,19 +200,7 @@ class ItacaFeWebImportService
         $run->update(['status' => 'awaiting_tutor', 'stage' => 'awaiting_tutor', 'review' => null,
             'question' => null, 'response' => null]);
         try {
-            DB::transaction(function () use ($run, $target): void {
-                $draft = ItacaImportDraft::whereKey($run->draft_id)->lockForUpdate()->firstOrFail();
-                if ($draft->tutor_notified_at !== null) {
-                    return;
-                }
-                app(\Intranet\Services\Notifications\NotificationService::class)->send(
-                    (string) $target->dni,
-                    __('itaca.notification_ready', [], 'ca'),
-                    route('itaca.import.index', ['draft' => $draft->id]),
-                    'Importació ITACA'
-                );
-                $draft->update(['tutor_notified_at' => now()]);
-            });
+            app(ItacaFeImportDraftService::class)->notifyTutor(ItacaImportDraft::findOrFail($run->draft_id));
             $run->update(['error_reference' => null]);
         } catch (Throwable $exception) {
             $run->update(['stage' => 'notification_pending',
@@ -450,7 +438,7 @@ class ItacaFeWebImportService
     }
 
     /** Comprova totes les migracions abans de començar. */
-    private function checkSchema(): void
+    public function checkSchema(): void
     {
         foreach (['itaca_import_runs' => 'target_teacher_id', 'itaca_import_drafts' => 'tutor_notified_at',
             'itaca_cycle_mappings' => 'cycle_id', 'centros' => 'itacaCode', 'alumno_fcts' => 'itacaImportKey'] as $table => $column) {

@@ -22,6 +22,9 @@ class ItacaFeReader
     /** Últim pas de lectura, sense dades de registres ni credencials. */
     private string $stage = 'navigation';
 
+    /** Comprovació opcional del límit del lot entre operacions de navegador. */
+    private $ensureActive = null;
+
     /** Retorna únicament el codi del pas actual per a diagnòstic. */
     public function stage(): string
     {
@@ -34,11 +37,13 @@ class ItacaFeReader
     /**
      * Llig candidats i valida el NIF del tutor abans d'acceptar-los.
      *
-     * @param callable(string): ?string|null $resolveCycle Resol o omet abans de llegir detalls.
+     * @param callable(string): ?string|null $resolveCycle Resol o omet el cicle del candidat.
+     * @param callable(): void|null $ensureActive Interromp lots caducats abans de perdre la reserva.
      * @return array{records: list<ItacaFctImportRecord>, warnings: list<string>, omitted?: int}
      */
-    public function read(string $dni, string $surname, ?callable $resolveCycle = null): array
+    public function read(string $dni, string $surname, ?callable $resolveCycle = null, bool $verifyBeforeCycle = false, ?callable $ensureActive = null): array
     {
+        $this->ensureActive = $ensureActive;
         if (trim($dni) === '' || trim($surname) === '') {
             throw new RuntimeException('Cal identificar el professor autenticat.');
         }
@@ -56,6 +61,13 @@ class ItacaFeReader
         $this->clickText('button', 'Buscar');
         $this->stage = 'reading_candidates';
         $records = $warnings = $seenPages = $cycles = [];
+        $cycleFor = function (string $name) use ($resolveCycle, &$cycles): ?string {
+            $key = \Intranet\Application\AlumnoFct\ItacaFeCycleResolver::key($name);
+            if (!array_key_exists($key, $cycles)) {
+                $cycles[$key] = $resolveCycle($name);
+            }
+            return $cycles[$key];
+        };
         $omitted = 0;
         for ($page = 0; $page < 1000; $page++) {
             $grid = $this->grid('Tutor/a');
@@ -76,13 +88,9 @@ class ItacaFeReader
                         'autoritzacio' => $cells[8]->getText(), 'hores_previstes' => $cells[11]->getText(),
                     ];
                     $cycleId = null;
-                    if ($resolveCycle !== null) {
+                    if ($resolveCycle !== null && !$verifyBeforeCycle) {
                         $this->stage = 'cycle_resolution';
-                        $cycleKey = \Intranet\Application\AlumnoFct\ItacaFeCycleResolver::key($source['cicle']);
-                        if (!array_key_exists($cycleKey, $cycles)) {
-                            $cycles[$cycleKey] = $resolveCycle($source['cicle']);
-                        }
-                        $cycleId = $cycles[$cycleKey];
+                        $cycleId = $cycleFor($source['cicle']);
                         if ($cycleId === null) {
                             $omitted++;
                             continue;
@@ -94,6 +102,14 @@ class ItacaFeReader
                         $this->stage = 'tutor_nif';
                         if (self::document($this->field('NIF')) !== self::document($dni)) {
                             continue;
+                        }
+                        if ($resolveCycle !== null && $verifyBeforeCycle) {
+                            $this->stage = 'cycle_resolution';
+                            $cycleId = $cycleFor($source['cicle']);
+                            if ($cycleId === null) {
+                                $omitted++;
+                                continue;
+                            }
                         }
                         $this->stage = 'student_nia';
                         $source['nia'] = $this->field('NIA');
@@ -546,6 +562,9 @@ JS, [$label, $group]);
     /** Espera la finalització de les peticions ZK. */
     private function idle(): void
     {
+        if ($this->ensureActive !== null) {
+            ($this->ensureActive)();
+        }
         (new WebDriverWait($this->driver, 20, 250))->until(fn () => $this->driver->executeScript(
             'return document.readyState === "complete" && !(window.zAu && typeof zAu.processing === "function" && zAu.processing());'
         ));
