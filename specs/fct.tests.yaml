@@ -10,6 +10,8 @@ suites:
     - tests/Feature/FctAlumnosPartialFeatureTest.php
     - tests/Feature/FctStatsViewTest.php
     - tests/Feature/ItacaFeWebImportTest.php
+    - tests/Feature/ItacaPrepareAllTest.php
   unit:
     - tests/Unit/Sao/ItacaSessionServiceTest.php
+    - tests/Unit/Sao/ItacaFeReaderTest.php
   browser: []

@@ -46,6 +46,26 @@ final class ItacaFeImportDraftService
         return $draft;
     }
 
+    /** Envia una sola vegada l'avís database, també des del comando sense sessió web. */
+    public function notifyTutor(ItacaImportDraft $draft): bool
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($draft): bool {
+            $locked = ItacaImportDraft::whereKey($draft->id)->lockForUpdate()->firstOrFail();
+            if ($locked->tutor_notified_at !== null) {
+                return false;
+            }
+            $target = \Intranet\Entities\Profesor::findOrFail($locked->target_teacher_id ?: $locked->teacher_id);
+            app(\Intranet\Services\Notifications\NotificationService::class)->send(
+                (string) $target->dni,
+                __('itaca.notification_ready', [], 'ca'),
+                route('itaca.import.index', ['draft' => $locked->id]),
+                'Importació ITACA'
+            );
+            $locked->update(['tutor_notified_at' => now()]);
+            return true;
+        });
+    }
+
     /** Rebutja versions desconegudes i reconstruïx només el contracte explícit. */
     public function records(ItacaImportDraft $draft): array
     {

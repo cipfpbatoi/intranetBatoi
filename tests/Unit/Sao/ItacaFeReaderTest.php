@@ -192,5 +192,81 @@ class ItacaFeReaderTest extends TestCase
             new ItacaFeReader($driver), '.z-menuitem-text', 'Ver Detalle'
         );
         $this->addToAssertionCount(1);
+    }    /** En el lot, compartir cognom no permet guardar una correspondència del tutor equivocat. */
+    public function test_lot_verifica_nif_abans_de_resoldre_el_cicle(): void
+    {
+        $driver = Mockery::mock(RemoteWebDriver::class);
+        $current = -1;
+        $nifReads = 0;
+        $driver->shouldReceive('executeScript')->andReturnUsing(function ($script, $args = []) use (&$current, &$nifReads) {
+            if (($args[0] ?? null) === 'NIF') {
+                $nifReads++;
+                return $current === 0 ? '99999999R' : '012345678Z';
+            }
+            return true;
+        });
+        $elements = [];
+        foreach (['Gestión', 'Formación', 'Búsqueda avanzada', 'Buscar', 'Ver Detalle'] as $label) {
+            $element = Mockery::mock(RemoteWebElement::class);
+            $element->shouldReceive('getDomProperty')->with('textContent')->andReturn($label);
+            $element->shouldReceive('isDisplayed')->andReturn(true);
+            $element->shouldReceive('click')->andReturnNull();
+            $elements[$label] = $element;
+        }
+        $back = Mockery::mock(RemoteWebElement::class);
+        $back->shouldReceive('isDisplayed')->andReturn(true);
+        $back->shouldReceive('click')->andReturnNull();
+        $filter = Mockery::mock(RemoteWebElement::class);
+        $filter->shouldReceive('isDisplayed')->andReturn(true);
+        $filter->shouldReceive('clear')->once();
+        $filter->shouldReceive('sendKeys')->twice()->andReturnSelf();
+        $header = Mockery::mock(RemoteWebElement::class);
+        $header->shouldReceive('getDomProperty')->with('textContent')->andReturn('Tutor/a');
+        $cells = [];
+        for ($i = 0; $i < 12; $i++) {
+            $cell = Mockery::mock(RemoteWebElement::class);
+            $cell->shouldReceive('getText')->andReturn($i === 2 ? 'Cicle compartit' : '');
+            $cells[] = $cell;
+        }
+        $row = Mockery::mock(RemoteWebElement::class);
+        $row->shouldReceive('findElements')->andReturn($cells);
+        $actions = Mockery::mock(\Facebook\WebDriver\Interactions\WebDriverActions::class);
+        $actions->shouldReceive('contextClick')->with($row)->andReturnSelf();
+        $actions->shouldReceive('perform')->andReturnUsing(function () use (&$current): void { $current++; });
+        $driver->shouldReceive('action')->andReturn($actions);
+        $container = Mockery::mock(RemoteWebElement::class);
+        $container->shouldReceive('findElements')->once()->andReturn([]);
+        $grid = Mockery::mock(RemoteWebElement::class);
+        $grid->shouldReceive('isDisplayed')->andReturn(true);
+        $grid->shouldReceive('getText')->andReturn('Pàgina de proves');
+        $grid->shouldReceive('findElement')->once()->andReturn($container);
+        $grid->shouldReceive('findElements')->andReturnUsing(fn ($by) =>
+            $by->getValue() === '.z-listheader-content' ? [$header] : [$row, $row]
+        );
+        $driver->shouldReceive('findElements')->andReturnUsing(function ($by) use ($elements, $grid, $filter, $back): array {
+            return match ($by->getValue()) {
+                'a' => [$elements['Gestión'], $elements['Formación']],
+                'button' => [$elements['Búsqueda avanzada'], $elements['Buscar']],
+                '.z-menuitem-text' => [$elements['Ver Detalle']],
+                '.z-listbox' => [$grid],
+                '.z-auxhead > th:nth-child(5) input' => [$filter],
+                'button[title="Vuelve a la pantalla anterior"]' => [$back],
+                default => throw new \RuntimeException('Consulta inesperada.'),
+            };
+        });
+        $resolutions = 0;
+        $result = (new ItacaFeReader($driver))->read('12345678Z', 'PROVES', function ($name) use (&$resolutions, &$nifReads) {
+            $this->assertSame(2, $nifReads);
+            $this->assertSame('Cicle compartit', $name);
+            $resolutions++;
+            return null;
+        }, true);
+        $this->assertSame(1, $resolutions);
+        $this->assertSame(2, $nifReads);
+        $this->assertSame(1, $result['omitted']);
+        $this->assertSame([], $result['warnings']);
+        $this->assertSame([], $result['records']);
     }
+
+
 }
