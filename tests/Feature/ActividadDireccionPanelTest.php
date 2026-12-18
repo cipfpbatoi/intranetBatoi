@@ -8,11 +8,13 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Intranet\Entities\Actividad;
 use Intranet\Entities\Profesor;
 use Intranet\Livewire\ActividadDireccionPanel;
 use Intranet\Services\Calendar\ActividadCalendarSyncService;
+use Intranet\Services\Calendar\GoogleCalendarService;
 use Intranet\Services\Document\PdfService;
 use Intranet\Services\General\AutorizacionPrintService;
 use Intranet\Services\School\ActividadItacaPrintService;
@@ -170,6 +172,148 @@ class ActividadDireccionPanelTest extends TestCase
 
         $this->assertSame([1], $sincronitzades);
         $this->assertSame(2, (int) DB::table('actividades')->where('id', 1)->value('estado'));
+    }
+
+    /** El servei real prepara les dades i les envia al client de calendari. */
+    public function test_sincronitzacio_real_envia_dades_i_professorat(): void
+    {
+        config(['services.calendar.calendarCredentialsPath' => '../composer.json']);
+        $calendar = Mockery::mock(GoogleCalendarService::class);
+        $calendar->shouldReceive('addEvent')->once()->with(
+            'Visita museu', 'Eixida cultural', '20-03-2026 09:00', '20-03-2026 13:00',
+            Mockery::on(fn (array $assistents): bool => count($assistents) === 1
+                && $assistents[0]['email'] === 'act100@test.local')
+        );
+        $calendar->shouldReceive('saveEvents')->once()->andReturn(['Visita museu' => 'event-123']);
+        $this->app->instance(GoogleCalendarService::class, $calendar);
+
+        app(ActividadCalendarSyncService::class)->sync(Actividad::findOrFail(1));
+        $this->assertSame('event-123', DB::table('actividades')->where('id', 1)->value('google_calendar_event_id'));
+    }
+
+    /** Una fallada del client es registra i no impedix l'autorització. */
+    public function test_error_de_sincronitzacio_es_registra_i_no_bloqueja_autoritzacio(): void
+    {
+        config(['services.calendar.calendarCredentialsPath' => '../composer.json']);
+        $calendar = Mockery::mock(GoogleCalendarService::class);
+        $calendar->shouldReceive('addEvent')->once()->andThrow(new RuntimeException('Error de prova'));
+        $this->app->instance(GoogleCalendarService::class, $calendar);
+        Log::shouldReceive('error')->once()->with(Mockery::any(), Mockery::on(
+            fn (array $context): bool => $context['idActividad'] === 1 && $context['error'] === 'Error de prova'
+        ));
+
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('acceptar', 1)->assertSet('error', '');
+        $this->assertSame(2, (int) DB::table('actividades')->where('id', 1)->value('estado'));
+    }
+
+    /** Una segona petició no publica ni avança l'estat una altra vegada. */
+    public function test_acceptar_repetit_no_sincronitza_ni_canvia_estat(): void
+    {
+        $sync = Mockery::mock(ActividadCalendarSyncService::class);
+        $sync->shouldReceive('sync')->once();
+        $this->app->instance(ActividadCalendarSyncService::class, $sync);
+
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('acceptar', 1)->call('acceptar', 1)
+            ->assertSet('error', 'No s\'ha pogut autoritzar l\'activitat.');
+        $this->assertSame(2, (int) DB::table('actividades')->where('id', 1)->value('estado'));
+    }
+
+    /** Els errors d'inserció de Google queden registrats. */
+    public function test_error_d_insercio_de_google_es_registra(): void
+    {
+        $events = Mockery::mock();
+        $events->shouldReceive('insert')->once()->andThrow(new RuntimeException('Error de Google'));
+        $calendar = Mockery::mock(GoogleCalendarService::class)->makePartial();
+        $calendar->shouldReceive('getCalendar')->once()->andReturn((object) ['events' => $events]);
+        Log::shouldReceive('error')->once()->with(Mockery::any(), Mockery::on(
+            fn (array $context): bool => $context['event'] === 'Visita museu' && $context['error'] === 'Error de Google'
+        ));
+
+        $calendar->addEvent('Visita museu', 'Descripció', '20-03-2026 09:00', '20-03-2026 13:00');
+        $calendar->saveEvents();
+    }
+
+    /** Comprova l'estat i mostra una coincidència antiga sense modificar-la. */
+    public function test_comprovacio_d_activitat_antiga_mostra_coincidencia(): void
+    {
+        config(['services.calendar.calendarCredentialsPath' => '../composer.json']);
+        $event = new \Google_Service_Calendar_Event([
+            'summary' => 'Visita museu', 'htmlLink' => 'https://calendar.google.com/calendar/event?eid=123',
+            'start' => ['dateTime' => '2026-03-20T09:00:00+01:00'],
+            'end' => ['dateTime' => '2026-03-20T13:00:00+01:00'],
+        ]);
+        $events = Mockery::mock();
+        $events->shouldReceive('listEvents')->once()->andReturn(new \Google_Service_Calendar_Events(['items' => [$event]]));
+        $calendar = Mockery::mock(GoogleCalendarService::class);
+        $calendar->shouldReceive('getCalendar')->once()->andReturn((object) ['events' => $events]);
+        $this->app->instance(GoogleCalendarService::class, $calendar);
+
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('comprovarCalendari', 1)->assertSee('Possible coincidència')
+            ->assertSee('Veure possible coincidència');
+        $this->assertNull(DB::table('actividades')->where('id', 1)->value('google_calendar_event_id'));
+    }
+
+    /** L'identificador guardat permet confirmar l'existència a Google. */
+    public function test_comprovacio_d_esdeveniment_vinculat(): void
+    {
+        config(['services.calendar.calendarCredentialsPath' => '../composer.json']);
+        DB::table('actividades')->where('id', 1)->update(['google_calendar_event_id' => 'event-123']);
+        $events = Mockery::mock();
+        $events->shouldReceive('get')->once()->with(config('services.calendar.calendarId'), 'event-123')
+            ->andReturn(new \Google_Service_Calendar_Event(['status' => 'confirmed']));
+        $calendar = Mockery::mock(GoogleCalendarService::class);
+        $calendar->shouldReceive('getCalendar')->once()->andReturn((object) ['events' => $events]);
+        $this->app->instance(GoogleCalendarService::class, $calendar);
+
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('comprovarCalendari', 1)->assertSee('Publicada al calendari');
+    }
+
+    /** Sense credencials no es presenta una absència com a confirmada. */
+    public function test_comprovacio_sense_credencials_mostra_error(): void
+    {
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('comprovarCalendari', 1)->assertSet('resultatCalendari.estat', 'error');
+    }
+
+    /** Un identificador suprimit a Google es mostra com a no publicat. */
+    public function test_comprovacio_d_esdeveniment_suprimit(): void
+    {
+        config(['services.calendar.calendarCredentialsPath' => '../composer.json']);
+        DB::table('actividades')->where('id', 1)->update(['google_calendar_event_id' => 'event-123']);
+        $events = Mockery::mock();
+        $events->shouldReceive('get')->once()->andThrow(new \Google\Service\Exception('No trobat', 404));
+        $calendar = Mockery::mock(GoogleCalendarService::class);
+        $calendar->shouldReceive('getCalendar')->once()->andReturn((object) ['events' => $events]);
+        $this->app->instance(GoogleCalendarService::class, $calendar);
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('comprovarCalendari', 1)->assertSet('resultatCalendari.estat', 'absent');
+    }
+
+    /** Sense coincidències exactes es mostra el resultat de la consulta. */
+    public function test_comprovacio_d_activitat_antiga_sense_coincidencies(): void
+    {
+        config(['services.calendar.calendarCredentialsPath' => '../composer.json']);
+        $events = Mockery::mock();
+        $events->shouldReceive('listEvents')->once()->andReturn(new \Google_Service_Calendar_Events(['items' => []]));
+        $calendar = Mockery::mock(GoogleCalendarService::class);
+        $calendar->shouldReceive('getCalendar')->once()->andReturn((object) ['events' => $events]);
+        $this->app->instance(GoogleCalendarService::class, $calendar);
+        Livewire::actingAs($this->direccionUser(), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('comprovarCalendari', 1)->assertSet('resultatCalendari.estat', 'sense_coincidencies');
+    }
+
+    /** Un professor sense rol de Direcció no pot consultar el calendari del panell. */
+    public function test_comprovacio_de_calendari_requerix_direccio(): void
+    {
+        $sync = Mockery::mock(ActividadCalendarSyncService::class);
+        $sync->shouldNotReceive('comprovar');
+        $this->app->instance(ActividadCalendarSyncService::class, $sync);
+        Livewire::actingAs(Profesor::findOrFail('ACT100'), 'profesor')->test(ActividadDireccionPanel::class)
+            ->call('comprovarCalendari', 1)->assertForbidden();
     }
 
     public function test_marcar_itaca_actualitza_estat(): void
@@ -666,6 +810,7 @@ class ActividadDireccionPanelTest extends TestCase
         Schema::connection('sqlite')->create('actividades', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('name')->nullable();
+            $table->string('google_calendar_event_id')->nullable();
             $table->unsignedInteger('tipo_actividad_id')->nullable();
             $table->boolean('extraescolar')->default(true);
             $table->dateTime('desde')->nullable();

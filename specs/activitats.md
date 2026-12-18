@@ -215,6 +215,37 @@ com a desdoblament. Les sessions fora de l'horari de l'activitat no alteren el r
 **When** Direcció obri el detall
 **Then** es mostra `Sense docència assignada` i no apareixen grups afectats.
 
+## Comprovació del calendari de Google
+
+### Escenari 26: Consultar una publicació vinculada ✅
+
+**Given** una activitat amb identificador d'esdeveniment de Google guardat
+**When** Direcció comprova el calendari
+**Then** es mostra si l'esdeveniment existix o si Google confirma que ha sigut eliminat.
+Les publicacions noves guarden l'identificador retornat per Google.
+
+### Escenari 27: Consultar una activitat antiga ✅
+
+**Given** una activitat sense identificador d'esdeveniment
+**When** Direcció comprova el calendari
+**Then** els esdeveniments amb el mateix títol i dates exactes es mostren com a possibles
+coincidències, amb enllaços disponibles per a validar-les. Si no n'hi ha, s'indica
+que no s'han trobat coincidències, sense afirmar que l'activitat no s'ha publicat.
+
+### Escenari 28: Error de consulta ✅
+
+**Given** una consulta sense credencials o amb una fallada de Google
+**When** Direcció comprova el calendari
+**Then** s'indica que no s'ha pogut comprovar, sense modificar el calendari.
+
+### Escenari 29: Autorització i sincronització ✅
+
+**Given** una activitat pendent d'autorització
+**When** Direcció l'autoritza individualment o en un lot
+**Then** s'intenta publicar al calendari abans del canvi d'estat. Les fallades es
+registren i no impedixen l'autorització. Una petició individual repetida sobre
+una activitat que ja no està pendent no torna a publicar-la ni canvia el seu estat.
+
 ## Regles de negoci invariants
 
 - `complementaria` i `extraescolar` (llegat) no són el mateix camp; no intercanviar sense migració.

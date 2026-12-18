@@ -7,6 +7,22 @@
         <div class="alert alert-success">{{ $message }}</div>
     @endif
 
+    @if ($resultatCalendari !== null)
+        <div class="alert alert-info" role="status">
+            <strong>{{ $resultatCalendari['activitat'] }}:</strong>
+            @switch($resultatCalendari['estat'])
+                @case('publicada') Publicada al calendari. @break
+                @case('absent') No publicada al calendari. @break
+                @case('possible') Possible coincidència al calendari; comprova-la visualment. @break
+                @case('sense_coincidencies') Sense coincidències al calendari. @break
+                @default No s'ha pogut comprovar el calendari.
+            @endswitch
+            @foreach ($resultatCalendari['enllacos'] as $enllac)
+                <a href="{{ $enllac }}" target="_blank" rel="noopener noreferrer">Veure possible coincidència</a>
+            @endforeach
+        </div>
+    @endif
+
     <div class="row" style="margin-bottom: 15px;">
         <div class="col-md-12 d-flex flex-wrap gap-2 align-items-start">
             @if ($hasAuthorizedToPrint)
@@ -157,6 +173,9 @@
 
                             <button type="button" class="btn btn-primary btn-xs" wire:click="mostrar({{ $actividad['id'] }})" title="Veure">
                                 <i class="fa fa-eye"></i>
+                            </button>
+                            <button type="button" class="btn btn-info btn-xs" wire:click="comprovarCalendari({{ $actividad['id'] }})" title="Comprovar al calendari" aria-label="Comprovar al calendari">
+                                <i class="fa fa-calendar-check-o"></i>
                             </button>
                         </td>
                     </tr>

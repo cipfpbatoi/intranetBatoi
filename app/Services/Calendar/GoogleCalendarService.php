@@ -5,8 +5,10 @@ namespace Intranet\Services\Calendar;
 use DateTime;
 use Google_Client;
 use Google_Service_Calendar;
+use Illuminate\Support\Facades\Log;
 use Intranet\Services\UI\AppAlert as Alert;
 
+/** Gestiona la publicació d'esdeveniments en el calendari de Google. */
 class GoogleCalendarService
 {
     protected $client;
@@ -66,17 +68,25 @@ class GoogleCalendarService
         return  $dataHoraObjecte->format(DateTime::ATOM);
     }
 
+    /** Publica els esdeveniments i retorna els identificadors obtinguts per títol. */
     public function saveEvents()
     {
         $calendar = $this->getCalendar();
+        $ids = [];
         foreach ($this->events as $key => $event) {
             try {
-                $calendar->events->insert(config('services.calendar.calendarId'), $event);
+                $created = $calendar->events->insert(config('services.calendar.calendarId'), $event);
+                $ids[$key] = $created->getId();
                 Alert::info("S'ha guardat l'esdeveniment($key) en el calendari");
             } catch (\Exception $e) {
+                Log::error('No s\'ha pogut guardar l\'esdeveniment en el calendari de Google.', [
+                    'event' => $key,
+                    'error' => $e->getMessage(),
+                ]);
                 Alert::danger("No s'ha pogut guardar l'esdeveniment($key) en el calendari:". $e->getMessage());
             }
         }
+        return $ids;
     }
 
 }

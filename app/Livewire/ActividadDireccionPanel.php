@@ -45,6 +45,8 @@ class ActividadDireccionPanel extends Component
     public string $filterDepartament = '';
     public string $error = '';
     public string $message = '';
+    /** Resultat de l'última consulta al calendari. */
+    public ?array $resultatCalendari = null;
     public ?int $rebutjarId = null;
     public string $motiuRebutjar = '';
     public int $perPage = 10;
@@ -111,9 +113,12 @@ class ActividadDireccionPanel extends Component
         $this->resetFeedback();
 
         $actividad = Actividad::find($id);
-        if ($actividad !== null) {
-            $this->calendarSyncService()->sync($actividad);
+        if ($actividad === null || (int) $actividad->estado !== 1) {
+            $this->error = 'No s\'ha pogut autoritzar l\'activitat.';
+            return;
         }
+
+        $this->calendarSyncService()->sync($actividad);
 
         $result = $this->stateService()->accept($id);
         if ($result === false) {
@@ -123,6 +128,21 @@ class ActividadDireccionPanel extends Component
 
         $this->message = 'Activitat autoritzada correctament.';
         $this->reloadActividades();
+    }
+
+    /** Comprova l'esdeveniment sense modificar el calendari. */
+    public function comprovarCalendari(int $id): void
+    {
+        abort_unless(userIsNameAllow('direccion') || isAdmin(), 403);
+        $this->resetFeedback();
+        $actividad = Actividad::find($id);
+        if (!$actividad) {
+            $this->error = 'No s\'ha trobat l\'activitat.';
+            return;
+        }
+        $this->resultatCalendari = $this->calendarSyncService()->comprovar($actividad) + [
+            'activitat' => $actividad->name,
+        ];
     }
 
     /**
@@ -409,6 +429,7 @@ class ActividadDireccionPanel extends Component
     {
         $this->error = '';
         $this->message = '';
+        $this->resultatCalendari = null;
     }
 
     /**
