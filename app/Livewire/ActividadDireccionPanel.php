@@ -6,6 +6,7 @@ use Illuminate\Support\Carbon;
 use Intranet\Application\Horario\HorarioService;
 use Intranet\Entities\Actividad;
 use Intranet\Entities\Hora;
+use Intranet\Services\Calendar\ActividadCalendarSyncService;
 use Intranet\Services\General\AutorizacionStateService;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -99,11 +100,20 @@ class ActividadDireccionPanel extends Component
     }
 
     /**
-     * Autoritza una activitat pendent.
+     * Autoritza una activitat pendent sincronitzant primer el calendari.
+     *
+     * Restaura l'ordre llegat: publicació en el calendari extern i després
+     * transició d'estat. Una fallada de sincronització no bloqueja
+     * l'autorització.
      */
     public function acceptar(int $id): void
     {
         $this->resetFeedback();
+
+        $actividad = Actividad::find($id);
+        if ($actividad !== null) {
+            $this->calendarSyncService()->sync($actividad);
+        }
 
         $result = $this->stateService()->accept($id);
         if ($result === false) {
@@ -439,6 +449,14 @@ class ActividadDireccionPanel extends Component
         return app()->makeWith(AutorizacionStateService::class, [
             'class' => Actividad::class,
         ]);
+    }
+
+    /**
+     * Retorna el servei de sincronització amb el calendari extern.
+     */
+    private function calendarSyncService(): ActividadCalendarSyncService
+    {
+        return app(ActividadCalendarSyncService::class);
     }
 
     /**

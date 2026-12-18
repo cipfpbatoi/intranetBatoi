@@ -8,11 +8,13 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Intranet\Entities\Actividad;
 use Intranet\Entities\Profesor;
 use Intranet\Http\Controllers\Direccion\Actividad\AuthorizeController;
 use Intranet\Http\Controllers\Direccion\Actividad\GestorController;
 use Intranet\Http\Controllers\Direccion\Actividad\PrintController;
 use Intranet\Http\Controllers\Direccion\Actividad\ValuePdfController;
+use Intranet\Services\Calendar\ActividadCalendarSyncService;
 use Intranet\Services\Document\PdfService;
 use Intranet\Services\General\AutorizacionPrintService;
 use Mockery;
@@ -74,6 +76,35 @@ class ActividadDireccionControllersTest extends TestCase
         $response = $controller();
 
         $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 1)->value('estado'));
+        $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 2)->value('estado'));
+        $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 3)->value('estado'));
+    }
+
+    /**
+     * La sincronització amb el calendari es crida per cada activitat pendent.
+     */
+    public function test_authorize_controller_sincronitza_calendari_per_cada_activitat_pendent(): void
+    {
+        $this->seedActividad(1, 'Activitat pendent 1');
+        $this->seedActividad(1, 'Activitat pendent 2');
+        $this->seedActividad(2, 'Activitat autoritzada');
+
+        $sincronitzades = [];
+        $sync = Mockery::mock(ActividadCalendarSyncService::class);
+        $sync->shouldReceive('sync')
+            ->twice()
+            ->andReturnUsing(function (Actividad $actividad) use (&$sincronitzades): void {
+                $sincronitzades[] = (int) $actividad->id;
+            });
+
+        $this->app->instance(ActividadCalendarSyncService::class, $sync);
+
+        $controller = new AuthorizeController();
+        $response = $controller();
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame([1, 2], $sincronitzades);
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 1)->value('estado'));
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 2)->value('estado'));
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 3)->value('estado'));

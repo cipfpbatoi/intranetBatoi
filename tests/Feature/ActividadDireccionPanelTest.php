@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Schema;
 use Intranet\Entities\Actividad;
 use Intranet\Entities\Profesor;
 use Intranet\Livewire\ActividadDireccionPanel;
+use Intranet\Services\Calendar\ActividadCalendarSyncService;
 use Intranet\Services\Document\PdfService;
 use Intranet\Services\General\AutorizacionPrintService;
 use Intranet\Services\School\ActividadItacaPrintService;
@@ -41,6 +42,7 @@ class ActividadDireccionPanelTest extends TestCase
         touch($this->sqlitePath);
         config(['database.default' => 'sqlite']);
         config(['database.connections.sqlite.database' => $this->sqlitePath]);
+        config(['services.calendar.calendarCredentialsPath' => 'missing-google-calendar.json']);
 
         DB::setDefaultConnection('sqlite');
         DB::purge('sqlite');
@@ -138,6 +140,36 @@ class ActividadDireccionPanelTest extends TestCase
             ->assertSet('message', 'Activitat retornada a l\'estat anterior.');
 
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 3)->value('estado'));
+    }
+
+    /**
+     * Autoritzar publica primer en el calendari i després canvia l'estat.
+     */
+    public function test_acceptar_sincronitza_el_calendari_abans_de_canviar_estat(): void
+    {
+        $sincronitzades = [];
+        $sync = Mockery::mock(ActividadCalendarSyncService::class);
+        $sync->shouldReceive('sync')
+            ->once()
+            ->andReturnUsing(function (Actividad $actividad) use (&$sincronitzades): void {
+                $sincronitzades[] = (int) $actividad->id;
+                $this->assertSame(
+                    1,
+                    (int) DB::table('actividades')->where('id', $actividad->id)->value('estado'),
+                    'L\'estat no ha de canviar abans de sincronitzar el calendari.'
+                );
+            });
+
+        $this->app->instance(ActividadCalendarSyncService::class, $sync);
+
+        Livewire::actingAs($this->direccionUser(), 'profesor')
+            ->test(ActividadDireccionPanel::class)
+            ->call('acceptar', 1)
+            ->assertSet('error', '')
+            ->assertSet('message', 'Activitat autoritzada correctament.');
+
+        $this->assertSame([1], $sincronitzades);
+        $this->assertSame(2, (int) DB::table('actividades')->where('id', 1)->value('estado'));
     }
 
     public function test_marcar_itaca_actualitza_estat(): void

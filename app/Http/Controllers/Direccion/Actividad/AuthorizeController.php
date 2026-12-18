@@ -4,7 +4,7 @@ namespace Intranet\Http\Controllers\Direccion\Actividad;
 
 use Intranet\Entities\Actividad;
 use Intranet\Http\Controllers\Controller;
-use Intranet\Services\Calendar\GoogleCalendarService;
+use Intranet\Services\Calendar\ActividadCalendarSyncService;
 use Intranet\Services\General\StateService;
 
 /**
@@ -13,7 +13,10 @@ use Intranet\Services\General\StateService;
 class AuthorizeController extends Controller
 {
     /**
-     * Autoritza totes les activitats pendents i sincronitza calendari si toca.
+     * Autoritza totes les activitats pendents i sincronitza el calendari.
+     *
+     * Publica cada activitat pendent (estat 1) al calendari extern abans
+     * d'aplicar el canvi d'estat massiu a autoritzada (estat 2).
      *
      * @return \Illuminate\Http\RedirectResponse
      */
@@ -22,23 +25,11 @@ class AuthorizeController extends Controller
         $this->authorize('create', Actividad::class);
 
         $activitats = Actividad::where('estado', 1)->get();
-        $credentialsPath = (string) env('services.calendar.calendarCredentialsPath');
 
-        if ($credentialsPath !== '' && file_exists(storage_path($credentialsPath))) {
-            $calendar = new GoogleCalendarService();
+        $syncService = app(ActividadCalendarSyncService::class);
 
-            foreach ($activitats as $activitat) {
-                $assistents = $activitat->profesores()->select('email')->get()->toArray();
-                $calendar->addEvent(
-                    $activitat->name,
-                    $activitat->descripcion,
-                    $activitat->desde,
-                    $activitat->hasta,
-                    $assistents
-                );
-            }
-
-            $calendar->saveEvents();
+        foreach ($activitats as $activitat) {
+            $syncService->sync($activitat);
         }
 
         StateService::makeAll($activitats, 2);
