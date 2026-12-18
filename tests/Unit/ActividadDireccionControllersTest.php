@@ -13,12 +13,16 @@ use Intranet\Http\Controllers\Direccion\Actividad\AuthorizeController;
 use Intranet\Http\Controllers\Direccion\Actividad\GestorController;
 use Intranet\Http\Controllers\Direccion\Actividad\PrintController;
 use Intranet\Http\Controllers\Direccion\Actividad\ValuePdfController;
+use Intranet\Services\Calendar\GoogleCalendarService;
 use Intranet\Services\Document\PdfService;
 use Intranet\Services\General\AutorizacionPrintService;
 use Mockery;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Tests\TestCase;
 
+/**
+ * Comprova les accions de Direcció sobre les activitats.
+ */
 class ActividadDireccionControllersTest extends TestCase
 {
     private string $sqlitePath;
@@ -77,6 +81,37 @@ class ActividadDireccionControllersTest extends TestCase
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 1)->value('estado'));
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 2)->value('estado'));
         $this->assertSame(2, (int) DB::connection('sqlite')->table('actividades')->where('id', 3)->value('estado'));
+    }
+
+    /**
+     * Usa la ruta configurada i envia únicament les activitats pendents a Google.
+     */
+    public function test_authorize_sincronitza_amb_les_credencials_de_configuracio(): void
+    {
+        $this->seedActividad(1, 'Activitat pendent');
+        $this->seedActividad(2, 'Activitat autoritzada');
+        $credentialsPath = tempnam(storage_path(), 'calendar-test-');
+
+        try {
+            config(['services.calendar.calendarCredentialsPath' => basename($credentialsPath)]);
+            $calendar = Mockery::mock(GoogleCalendarService::class);
+            $calendar->shouldReceive('addEvent')->once()->with(
+                'Activitat pendent',
+                'Descripcio',
+                '18-03-2026 09:00',
+                '18-03-2026 10:00',
+                []
+            );
+            $calendar->shouldReceive('saveEvents')->once();
+            $this->app->instance(GoogleCalendarService::class, $calendar);
+
+            $response = (new AuthorizeController())();
+
+            $this->assertSame(302, $response->getStatusCode());
+            $this->assertSame(2, (int) DB::table('actividades')->where('id', 1)->value('estado'));
+        } finally {
+            unlink($credentialsPath);
+        }
     }
 
     public function test_print_controller_delega_en_autorizacion_print_service(): void
