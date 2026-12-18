@@ -566,8 +566,9 @@ class ActividadController extends ModalController
     protected function accept($id, $redirect = true)
     {
         $stSrv = new StateService($this->class, $id);
-        if (file_exists(storage_path(env('services.calendar.calendarCredentialsPath')))) {
-            $gC = new GoogleCalendarService();
+        $credentialsPath = (string) config('services.calendar.calendarCredentialsPath');
+        if ($credentialsPath !== '' && file_exists(storage_path($credentialsPath))) {
+            $gC = app(GoogleCalendarService::class);
             $activitat = $this->findModelOrFail(
                 Actividad::class,
                 $id,

@@ -22,10 +22,10 @@ class AuthorizeController extends Controller
         $this->authorize('create', Actividad::class);
 
         $activitats = Actividad::where('estado', 1)->get();
-        $credentialsPath = (string) env('services.calendar.calendarCredentialsPath');
+        $credentialsPath = (string) config('services.calendar.calendarCredentialsPath');
 
         if ($credentialsPath !== '' && file_exists(storage_path($credentialsPath))) {
-            $calendar = new GoogleCalendarService();
+            $calendar = app(GoogleCalendarService::class);
 
             foreach ($activitats as $activitat) {
                 $assistents = $activitat->profesores()->select('email')->get()->toArray();
