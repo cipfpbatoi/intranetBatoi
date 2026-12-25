@@ -14,6 +14,10 @@ return [
     |
     */
 
+    'horaris_export' => [
+        'token' => env('HORARIS_EXPORT_TOKEN'),
+    ],
+
     'mailgun' => [
         'domain' => env('MAILGUN_DOMAIN'),
         'secret' => env('MAILGUN_SECRET'),
