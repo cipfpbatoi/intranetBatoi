@@ -15,6 +15,9 @@ use Illuminate\Http\Request;
 
 Route::get('miIp', 'IPController@miIP');
 Route::get('server-time', 'GuardiaController@getServerTime' );
+Route::get('horaris/v1/export', 'HorarisExportController')
+    ->middleware('throttle:10,1')
+    ->name('horaris.export');
 Route::get('porta/obrir', 'CotxeController@obrirTest');
 Route::post('porta/obrir-automatica', 'CotxeController@obrirAutomatica');
 Route::post('eventPortaSortida', 'CotxeController@eventSortida');
